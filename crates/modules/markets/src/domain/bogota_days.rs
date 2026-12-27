@@ -41,14 +41,17 @@ pub fn closing_span_of(day: Date) -> Range<OffsetDateTime> {
     end - IN_FORCE_FOR..end
 }
 
-/// A day's figures so far, with those of its next hour.
-fn followed_by(day: BarFigures, hour: BarFigures) -> Result<BarFigures, MarketNumberError> {
+/// The figures of a time so far, as a day's, with those of what follows, as its next hour.
+pub(crate) fn followed_by(
+    so_far: BarFigures,
+    next: BarFigures,
+) -> Result<BarFigures, MarketNumberError> {
     Ok(BarFigures {
-        open: day.open,
-        high: day.high.max(hour.high),
-        low: day.low.min(hour.low),
-        close: hour.close,
-        volume: MarketNumber::new(day.volume.decimal() + hour.volume.decimal())?,
+        open: so_far.open,
+        high: so_far.high.max(next.high),
+        low: so_far.low.min(next.low),
+        close: next.close,
+        volume: MarketNumber::new(so_far.volume.decimal() + next.volume.decimal())?,
     })
 }
 

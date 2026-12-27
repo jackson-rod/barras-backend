@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT instrument.id, instrument.currency,\n                      bar.starts_at AS \"starts_at?\", bar.open AS \"open?\", bar.high AS \"high?\",\n                      bar.low AS \"low?\", bar.close AS \"close?\", bar.volume AS \"volume?\"\n               FROM barras.instruments AS instrument\n               LEFT JOIN barras.market_bars AS bar\n                    ON bar.instrument_id = instrument.id\n                   AND bar.interval = $2\n                   AND bar.starts_at > $3\n               WHERE instrument.id = $1\n               ORDER BY bar.starts_at",
+  "query": "SELECT instrument.currency, false AS \"weekly!\",\n                      bar.starts_at AS \"starts_at?\", bar.open AS \"open?\", bar.high AS \"high?\",\n                      bar.low AS \"low?\", bar.close AS \"close?\", bar.volume AS \"volume?\"\n               FROM barras.instruments AS instrument\n               LEFT JOIN barras.market_bars AS bar\n                    ON bar.instrument_id = instrument.id\n                   AND bar.interval = $2\n                   AND bar.starts_at >= $3\n                   AND bar.starts_at < $4\n               WHERE instrument.id = $1\n               ORDER BY bar.starts_at",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "instruments",
-            "name": "id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "currency",
         "type_info": "Text",
         "origin": {
@@ -24,6 +13,12 @@
             "name": "currency"
           }
         }
+      },
+      {
+        "ordinal": 1,
+        "name": "weekly!",
+        "type_info": "Bool",
+        "origin": "Expression"
       },
       {
         "ordinal": 2,
@@ -96,12 +91,13 @@
       "Left": [
         "Uuid",
         "Text",
+        "Timestamptz",
         "Timestamptz"
       ]
     },
     "nullable": [
       false,
-      false,
+      null,
       false,
       false,
       false,
@@ -110,5 +106,5 @@
       false
     ]
   },
-  "hash": "6da572f9b97a1f8bd9a32dc9dce6bea8c379baa2c928f94f947c0b8a6ce30e89"
+  "hash": "6202fedf08bab31350f13c3ebc32b9ad452eefa1a2ea62a7ffabb0d3138e6ba4"
 }

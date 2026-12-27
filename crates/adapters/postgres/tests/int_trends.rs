@@ -1,7 +1,7 @@
 //! The trends in Postgres, against a real one in a container of each test's own, on the catalog the
 //! migrations list: what a run ranks; the ranking replaced whole, whatever changed in it, or left
 //! whole by a run that fails, and by two at once; the one of each hour, written once and pruned;
-//! the list, and the trend of an instrument's page; the plans of it all at the size of a full
+//! the list, the trend of an instrument's page, and its history by hours and by days; the plans of it all at the size of a full
 //! catalog; the pool of each method; and every failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -21,6 +21,7 @@ use barras_markets::domain::trend::{
     RankedInstrument, Trend, TrendActivity, TrendListing, TrendRanking, TrendReason, current_after,
     oldest_hour_kept, surge_days,
 };
+use barras_markets::domain::trend_history::{TrendPoint, TrendRange};
 use barras_markets::ports::{BarStore, MarketStore, QuoteStore, TrendStore};
 use barras_markets::testing::sample_quote;
 use barras_testkit::{PostgresContainer, closed_port};
@@ -389,6 +390,60 @@ async fn an_hour_keeps_its_first_ranking_alone_until_it_is_pruned() {
     assert_eq!(stored.hours(), "23 21:00:00|70 70");
 }
 
+#[tokio::test]
+async fn a_history_has_the_hours_of_its_span_and_a_day_of_bogota_its_best_place_and_top_score() {
+    let stored = Stored::start().await;
+    let cryptos = stored.cryptos().await;
+    let [one, other] = [&cryptos[0], &cryptos[1]];
+    // 04:00 UTC is the last hour of the 22nd in Bogotá, and 05:00 the first of the 23rd.
+    stored.container.psql(&format!(
+        "INSERT INTO barras.trend_history (instrument_id, hour, score, rank) VALUES \
+             ('{0}', '2026-12-22 03:00+00', 90, 2), ('{0}', '2026-12-23 04:00+00', 40, 7), \
+             ('{0}', '2026-12-23 05:00+00', 99, 3), ('{0}', '2026-12-23 07:00+00', 70, 2), \
+             ('{0}', '2026-12-23 08:00+00', 80, 2), ('{0}', '2026-12-23 09:00+00', 75, 2), \
+             ('{1}', '2026-12-23 08:00+00', 100, 1)",
+        one.0.as_uuid(),
+        other.0.as_uuid(),
+    ));
+    stored.delist(one.0);
+    let point = |starts_at, rank, score| TrendPoint {
+        starts_at,
+        rank,
+        score,
+    };
+    let history = async |id, interval, starts| {
+        let read = stored.lists.history(id, interval, starts).await;
+        read.unwrap()
+    };
+
+    let from = datetime!(2026-12-23 04:00 UTC);
+    let until = datetime!(2026-12-23 08:00 UTC);
+    assert_eq!(
+        history(one.0, BarInterval::Hour, from..until).await,
+        Some(vec![
+            point(from, 7, 40),
+            point(datetime!(2026-12-23 05:00 UTC), 3, 99),
+            point(datetime!(2026-12-23 07:00 UTC), 2, 70),
+        ])
+    );
+    let days = datetime!(2026-12-21 05:00 UTC)..datetime!(2026-12-24 05:00 UTC);
+    assert_eq!(
+        history(one.0, BarInterval::Day, days.clone()).await,
+        Some(vec![
+            point(datetime!(2026-12-21 05:00 UTC), 2, 90),
+            point(datetime!(2026-12-22 05:00 UTC), 7, 40),
+            point(datetime!(2026-12-23 05:00 UTC), 2, 80),
+        ])
+    );
+    let never = cryptos[2].0;
+    assert_eq!(
+        history(never, BarInterval::Day, days.clone()).await,
+        Some(vec![])
+    );
+    let unknown = InstrumentId::generate();
+    assert_eq!(history(unknown, BarInterval::Day, days).await, None);
+}
+
 /// What the statements read of the two tables that grow.
 struct Reads {
     /// How many times each table was read whole.
@@ -448,7 +503,7 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
         .map(|(id, _)| sample_quote(*id, 5, NOW))
         .collect();
     stored.quotes.save(&quotes).await.unwrap();
-    // 2,000 minutes, 2,000 hours and 400 days of each crypto, and the 400 days of the history.
+    // 2,000 minutes, 2,000 hours and 5,500 days, the 15 years there are, of each crypto, and the 400 days of the history.
     stored.container.psql(
         "INSERT INTO barras.market_bars \
              (instrument_id, interval, starts_at, open, high, low, close, volume) \
@@ -456,7 +511,7 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
          FROM barras.instruments AS instrument \
          CROSS JOIN (VALUES ('1m', interval '1 minute', 2000, timestamptz '2026-12-23 20:04+00'), \
                             ('1h', interval '1 hour', 2000, '2026-12-23 20:00+00'), \
-                            ('1d', interval '1 day', 400, '2026-12-23 05:00+00')) \
+                            ('1d', interval '1 day', 5500, '2026-12-23 05:00+00')) \
               AS span (interval, step, bars, last) \
          CROSS JOIN generate_series(0, span.bars - 1) AS back \
          WHERE instrument.class = 'crypto'; \
@@ -488,6 +543,29 @@ async fn at_a_full_catalog_no_statement_reads_the_bars_or_the_history_whole() {
             .await
             .is_some()
     );
+    // A year of days is an instrument's part of the history, some 9,000 of its 384,000 rows.
+    for (range, points) in [(TrendRange::Month, 720), (TrendRange::Year, 366)] {
+        let (interval, starts) = range.points(NOW);
+        let asked = std::time::Instant::now();
+        let history = trends.history(all[1].0, interval, starts).await;
+        println!("{range:?} of the trends in {:?}", asked.elapsed());
+        assert_eq!(history.unwrap().unwrap().len(), points);
+    }
+    // The largest chart: every day of Bitcoin's 15 years, by weeks. ADR-0014 gives a read 150 ms.
+    let charts = MarketsBarRepository::new(&pools);
+    let daily_from = datetime!(2024-03-29 05:00 UTC);
+    let mut fastest = std::time::Duration::MAX;
+    for _ in 0..5 {
+        let asked = std::time::Instant::now();
+        let chart = charts.whole_series(all[0].0, daily_from).await;
+        fastest = fastest.min(asked.elapsed());
+        assert_eq!(chart.unwrap().unwrap().bars.len(), 787);
+    }
+    println!("5,500 days by weeks in {fastest:?}");
+    assert!(
+        fastest < std::time::Duration::from_millis(150),
+        "{fastest:?}"
+    );
     // The day's prune, a day after the last.
     let oldest = oldest_hour_kept(NOW) + Duration::DAY;
     assert_eq!(trends.prune_history(oldest).await.unwrap(), 24 * 40);
@@ -504,10 +582,11 @@ async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach() {
     let store = MarketsTrendRepository::new(&pools(&out_of_reach(), &out_of_reach()));
     let empty = ranking(NOW, 0, &[]);
 
-    let (activity, replaced, list, pruned) = tokio::join!(
+    let (activity, replaced, list, history, pruned) = tokio::join!(
         store.activity(NOW, surge_days(NOW)),
         store.replace(&empty),
         store.list(50),
+        store.history(InstrumentId::generate(), BarInterval::Hour, HOUR..NOW),
         store.prune_history(NOW),
     );
 
@@ -515,7 +594,8 @@ async fn every_method_answers_unavailable_when_its_pool_is_out_of_reach() {
         activity.unwrap_err().code(),
         replaced.unwrap_err().code(),
         list.unwrap_err().code(),
+        history.unwrap_err().code(),
         pruned.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 4]);
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 5]);
 }

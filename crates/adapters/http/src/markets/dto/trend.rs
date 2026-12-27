@@ -10,8 +10,8 @@ use super::Instrument;
 use super::market::{Market, MarketAttribution, MarketQuote};
 use crate::timestamp::Timestamp;
 
-/// What every list of trends says of itself: it informs, and advises nobody (ADR-0022).
-const INFORMATIONAL_ONLY: &str = "INFORMATIONAL_ONLY";
+/// What every answer of the trends says of itself: it informs, and advises nobody (ADR-0022).
+pub(super) const INFORMATIONAL_ONLY: &str = "INFORMATIONAL_ONLY";
 
 /// The trends: the instruments ranked by how much is happening to them, the same list for everyone.
 #[derive(Serialize, ToSchema)]

@@ -7,8 +7,10 @@ use async_trait::async_trait;
 use barras_kernel::InstrumentId;
 use time::OffsetDateTime;
 
+use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
 use crate::domain::trend::{TrendActivity, TrendListing, TrendRanking};
+use crate::domain::trend_history::TrendPoint;
 
 /// The last ranking, whole, and the ranking of each hour. Every failure is `Unavailable`.
 #[async_trait]
@@ -28,6 +30,16 @@ pub trait TrendStore: Send + Sync {
 
     /// The first of the last ranking, at most `limit`, but for the instruments delisted since.
     async fn list(&self, limit: u32) -> Result<Vec<TrendListing>, MarketsError>;
+
+    /// The instrument's place in each interval that starts within the span and in which it was
+    /// ranked, the oldest first, as `TrendPoint` says; a day is Bogotá's. None when no instrument,
+    /// listed or delisted, has the id.
+    async fn history(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        starts: Range<OffsetDateTime>,
+    ) -> Result<Option<Vec<TrendPoint>>, MarketsError>;
 
     /// Deletes the rankings of the hours before the time, and answers how many places they had.
     async fn prune_history(&self, before: OffsetDateTime) -> Result<u64, MarketsError>;

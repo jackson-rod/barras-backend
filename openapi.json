@@ -2460,8 +2460,8 @@
             "type": "string"
           },
           "interval": {
-            "description": "How long each bar lasts: `1m`, `1h` or `1d`, a day of Bogotá.",
-            "pattern": "^1[mhd]$",
+            "description": "How long each bar lasts: `1m`; `1h`; `1d`, a day of Bogotá; or `1w`, a week of Bogotá from\nits Monday, whose last one is of the days so far.",
+            "pattern": "^1[mhdw]$",
             "type": "string"
           }
         },
@@ -6758,8 +6758,8 @@
                 "type": "string"
               },
               "interval": {
-                "description": "How long each bar lasts: `1m`, `1h` or `1d`, a day of Bogotá.",
-                "pattern": "^1[mhd]$",
+                "description": "How long each bar lasts: `1m`; `1h`; `1d`, a day of Bogotá; or `1w`, a week of Bogotá from\nits Monday, whose last one is of the days so far.",
+                "pattern": "^1[mhdw]$",
                 "type": "string"
               }
             },
@@ -8351,6 +8351,58 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_TrendHistory": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "Where an instrument was in the trends, every point of its range at once.",
+            "properties": {
+              "disclaimer": {
+                "description": "Always `INFORMATIONAL_ONLY`: the screen that shows the history must say that it is\ninformative and no advice.",
+                "example": "INFORMATIONAL_ONLY",
+                "type": "string"
+              },
+              "interval": {
+                "description": "What each point stands for: `1h`, or `1d`, a day of Bogotá.",
+                "pattern": "^1[hd]$",
+                "type": "string"
+              },
+              "points": {
+                "description": "The points, the oldest first. An hour or a day in which the instrument was not ranked has\nnone.",
+                "items": {
+                  "$ref": "#/components/schemas/TrendHistoryPoint"
+                },
+                "maxItems": 744,
+                "type": "array"
+              }
+            },
+            "required": [
+              "interval",
+              "points",
+              "disclaimer"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Trends": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -8917,6 +8969,64 @@
           "trend"
         ],
         "type": "string"
+      },
+      "TrendHistory": {
+        "description": "Where an instrument was in the trends, every point of its range at once.",
+        "properties": {
+          "disclaimer": {
+            "description": "Always `INFORMATIONAL_ONLY`: the screen that shows the history must say that it is\ninformative and no advice.",
+            "example": "INFORMATIONAL_ONLY",
+            "type": "string"
+          },
+          "interval": {
+            "description": "What each point stands for: `1h`, or `1d`, a day of Bogotá.",
+            "pattern": "^1[hd]$",
+            "type": "string"
+          },
+          "points": {
+            "description": "The points, the oldest first. An hour or a day in which the instrument was not ranked has\nnone.",
+            "items": {
+              "$ref": "#/components/schemas/TrendHistoryPoint"
+            },
+            "maxItems": 744,
+            "type": "array"
+          }
+        },
+        "required": [
+          "interval",
+          "points",
+          "disclaimer"
+        ],
+        "type": "object"
+      },
+      "TrendHistoryPoint": {
+        "description": "An instrument's place in the trends over an hour or a day.",
+        "properties": {
+          "rank": {
+            "description": "Its place, from 1: the best of a day's hours.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "score": {
+            "description": "Its score in that place, from 0 to 100: the highest, when it held it more than once.",
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "startsAt": {
+            "description": "When the hour or the day starts. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "startsAt",
+          "rank",
+          "score"
+        ],
+        "type": "object"
       },
       "TrendingMarket": {
         "description": "An instrument in the list of trends.",
@@ -14674,7 +14784,7 @@
     },
     "/api/v1/markets/{instrumentId}/bars": {
       "get": {
-        "description": "Every bar that starts within the range, back from now, the oldest first, in one answer. A\ndelisted instrument keeps its chart. Every plan sees `day` and `week`; `month` and `year` need\nthe feature `FULL_HISTORY`.",
+        "description": "Every bar that starts within the range, back from now, the oldest first, in one answer. A\ndelisted instrument keeps its chart. Every plan sees `day`, `week` and `month`; `year`, `all` and\n`before` need the feature `FULL_HISTORY`. `interval` says how long each bar lasts: that of `all`\ngoes from days to weeks once the instrument has more than 1,000 days.",
         "operationId": "get_bars",
         "parameters": [
           {
@@ -14688,11 +14798,21 @@
             }
           },
           {
-            "description": "`day`, the last 24 hours by minutes; `week`, 7 days by hours; `month`, 30 days by hours; or `year`, 366 days by days of Bogotá",
+            "description": "`day`, the last 24 hours by minutes; `week`, 7 days by hours; `month`, 30 days by hours; `year`, 366 days by days of Bogotá; or `all`, every day there is, by days of Bogotá up to 1,000 and by weeks from Monday past them",
             "in": "query",
             "name": "range",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A day of Bogotá, with `month` alone: the hours of the 30 days that end where it starts, in place of the last 30. Up to tomorrow, and at most 2 years back, as far as the hours are kept",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "format": "date",
               "type": "string"
             }
           }
@@ -14726,7 +14846,7 @@
                 }
               }
             },
-            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or `PLAN_REQUIRED`: the token's plan does not include `month` nor `year`, whether or not the instrument exists"
+            "description": "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or `PLAN_REQUIRED`: the token's plan does not include `year`, `all` nor `before`, whether or not the instrument exists"
           },
           "404": {
             "content": {
@@ -14746,7 +14866,7 @@
                 }
               }
             },
-            "description": "`VALIDATION_FAILED`: `range` is missing, or is none of the four"
+            "description": "`VALIDATION_FAILED`: `range` is missing, or is none of the five; or `before` is no date as `2026-12-25`, comes with another range than `month`, or is after tomorrow or over 2 years back"
           },
           "429": {
             "content": {
@@ -14785,6 +14905,121 @@
         ],
         "x-permission": "markets:read",
         "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/markets/{instrumentId}/trend-history": {
+      "get": {
+        "description": "Where it was in the ranking, the oldest first, in one answer: a point an hour for `week` and\n`month`, and one a day of Bogotá for `year`, which is the day's best place. An hour or a day in\nwhich it was not ranked has no point. A delisted instrument keeps its history. It is informative\nonly: `disclaimer` says so on every answer.",
+        "operationId": "get_trend_history",
+        "parameters": [
+          {
+            "description": "The instrument's id",
+            "in": "path",
+            "name": "instrumentId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`week`, the last 7 days by hours; `month`, 30 days by hours; or `year`, 366 days by days of Bogotá",
+            "in": "query",
+            "name": "range",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_TrendHistory"
+                }
+              }
+            },
+            "description": "The history"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `range` is missing, or is none of the three"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "An instrument's history in the trends.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "FULL_HISTORY"
       }
     },
     "/api/v1/me": {

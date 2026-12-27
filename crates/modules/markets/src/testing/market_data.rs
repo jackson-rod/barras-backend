@@ -2,19 +2,22 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::poll_fn;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
 use async_trait::async_trait;
-use barras_kernel::{Currency, InstrumentId};
+use barras_kernel::{Currency, InstrumentId, bogota_date, bogota_midnight};
 use rust_decimal::Decimal;
 use time::{Date, OffsetDateTime};
 
 use super::{Down, FAKE_SOURCE, Outage};
-use crate::domain::bar::{Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose};
+use crate::domain::bar::{
+    Bar, BarFigures, BarSeries, DayClose, InstrumentBar, InstrumentClose, SeriesBar, SeriesInterval,
+};
 use crate::domain::bar_coverage::{BarPage, StoredBars};
 use crate::domain::bar_interval::BarInterval;
-use crate::domain::bogota_days::closing_span_of;
+use crate::domain::bogota_days::{closing_span_of, followed_by};
 use crate::domain::errors::MarketsError;
 use crate::domain::instrument::{Instrument, SourcedInstrument};
 use crate::domain::market_change::MarketChange;
@@ -196,6 +199,21 @@ impl FakeBars {
         lock(&self.saves).clone()
     }
 
+    /// The series of an instrument of the catalog; none of another.
+    fn series_of(
+        &self,
+        instrument: InstrumentId,
+        interval: SeriesInterval,
+        bars: Vec<SeriesBar>,
+    ) -> Option<BarSeries> {
+        let currency = *self.currencies.get(&instrument)?;
+        Some(BarSeries {
+            currency,
+            interval,
+            bars,
+        })
+    }
+
     fn stored(
         &self,
         instrument: InstrumentId,
@@ -212,6 +230,28 @@ impl FakeBars {
             newest: before_a_recent_hole.map_or(*starts.last()?, |pair| pair[0]),
         })
     }
+}
+
+/// The weeks of Bogotá of the days, which come the oldest first.
+fn weeks(days: &[Bar]) -> Vec<SeriesBar> {
+    let monday = |day: &Bar| {
+        let date = bogota_date(day.starts_at());
+        let since = date.weekday().number_days_from_monday();
+        date - time::Duration::days(since.into())
+    };
+    let week = |days: &[Bar]| {
+        let figures = days.iter().map(Bar::figures);
+        let whole = figures.reduce(|so_far, next| {
+            followed_by(so_far, next).expect("the volumes of a test add up")
+        });
+        SeriesBar::new(
+            bogota_midnight(monday(&days[0])),
+            whole.expect("a week has a day"),
+        )
+        .expect("a week of bars is a bar")
+    };
+    let weeks = days.chunk_by(|one, next| monday(one) == monday(next));
+    weeks.map(week).collect()
 }
 
 #[async_trait]
@@ -255,17 +295,30 @@ impl BarStore for FakeBars {
         &self,
         instrument: InstrumentId,
         interval: BarInterval,
-        after: OffsetDateTime,
+        starts: Range<OffsetDateTime>,
     ) -> Result<Option<BarSeries>, MarketsError> {
         self.outage.check()?;
         let mut bars = self.of(instrument, interval);
-        bars.retain(|bar| bar.starts_at() > after);
-        let currency = self.currencies.get(&instrument);
-        Ok(currency.map(|&currency| BarSeries {
-            currency,
-            interval,
-            bars,
-        }))
+        bars.retain(|bar| starts.contains(&bar.starts_at()));
+        let bars = bars.into_iter().map(SeriesBar::from).collect();
+        Ok(self.series_of(instrument, SeriesInterval::Kept(interval), bars))
+    }
+
+    async fn whole_series(
+        &self,
+        instrument: InstrumentId,
+        daily_from: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        self.outage.check()?;
+        let days = self.of(instrument, BarInterval::Day);
+        let is_long = days.first().is_some_and(|day| day.starts_at() < daily_from);
+        let (interval, bars) = if is_long {
+            (SeriesInterval::Week, weeks(&days))
+        } else {
+            let days = days.into_iter().map(SeriesBar::from).collect();
+            (SeriesInterval::Kept(BarInterval::Day), days)
+        };
+        Ok(self.series_of(instrument, interval, bars))
     }
 
     async fn closes(

@@ -6,7 +6,8 @@
 //! and its sparkline, the most traded, an instrument's page,
 //! and its chart, whose largest answer stays under 64 KB compressed. And the person's favourites
 //! (§3.12): starred, listed and removed, each person's their own. And the trends (§3.11): the same
-//! list for everyone, whose plan decides how much of it is seen, and the trend of an instrument's page.
+//! list for everyone, whose plan decides how much of it is seen, and the trend of an instrument's page,
+//! with its history for Pro (BAR-56 plan R7).
 
 use std::sync::Arc;
 
@@ -14,8 +15,8 @@ use barras_kernel::{
     Entitlements, FixedClock, FixedTokens, Plan, Principal, Role, SessionId, UserId,
 };
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets, ListPopular,
-    ListTrends, StarInstrument, UnstarInstrument,
+    GetBars, GetInstrument, GetMarket, GetTrendHistory, ListFavorites, ListInstruments,
+    ListMarkets, ListPopular, ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::bar::{Bar, BarFigures, InstrumentBar};
 use barras_markets::domain::bar_interval::BarInterval;
@@ -107,6 +108,10 @@ impl Fixture {
                 attributions: SourceAttributions(vec![(FAKE_SOURCE, OWED)]),
                 clock: Arc::new(FixedClock::new(NOW)),
             },
+            get_trend_history: GetTrendHistory {
+                trends: markets.clone(),
+                clock: Arc::new(FixedClock::new(NOW)),
+            },
             get_market: GetMarket {
                 markets: priced,
                 favorites: favorites.clone(),
@@ -177,6 +182,11 @@ impl Fixture {
             .header("authorization", &format!("Bearer {token}"))
             .header("accept-encoding", "gzip");
         self.client.send(request).await
+    }
+
+    async fn trend_history(&self, token: &str, id: &str, query: &str) -> TestResponse {
+        let path = format!("/api/v1/markets/{id}/trend-history{query}");
+        self.send("GET", token, &path).await
     }
 
     async fn list(&self, query: &str) -> TestResponse {
@@ -449,6 +459,8 @@ async fn an_outage_answers_markets_unavailable_on_each_route() {
         fixture.get("/api/v1/markets/popular").await,
         fixture.get(&format!("/api/v1/markets/{id}")).await,
         fixture.chart(TOKEN, &id, "?range=day").await,
+        fixture.chart(PRO_TOKEN, &id, "?range=all").await,
+        fixture.trend_history(PRO_TOKEN, &id, "?range=week").await,
         fixture.get(TRENDS).await,
         fixture.get(FAVORITES).await,
         fixture.send("PUT", TOKEN, &favorite).await,
@@ -472,6 +484,10 @@ async fn each_route_answers_unauthenticated_without_a_token() {
         (
             "GET",
             format!("/api/v1/markets/{UNKNOWN_ID}/bars?range=day"),
+        ),
+        (
+            "GET",
+            format!("/api/v1/markets/{UNKNOWN_ID}/trend-history?range=week"),
         ),
         ("GET", TRENDS.to_owned()),
         ("GET", FAVORITES.to_owned()),
@@ -544,6 +560,10 @@ fn each_route_lists_its_codes_and_documents_their_statuses() {
             "statuses": ["200", "401", "403", "404", "422", "429", "503"],
         })
     );
+    assert_eq!(
+        codes_and_statuses(document, "/api/v1/markets/{instrumentId}/trend-history"),
+        codes_and_statuses(document, "/api/v1/markets/{instrumentId}/bars"),
+    );
     let popular = codes_and_statuses(document, "/api/v1/markets/popular");
     assert_eq!(codes_and_statuses(document, FAVORITES), popular);
     assert_eq!(codes_and_statuses(document, TRENDS), popular);
@@ -582,7 +602,7 @@ fn a_read_needs_the_permission_to_read_markets_and_a_star_the_one_to_write_them(
             operations += 1;
         }
     }
-    assert_eq!(operations, 10);
+    assert_eq!(operations, 11);
     let instrument = &document["components"]["schemas"]["Instruments"];
     assert_eq!(
         instrument["properties"]["items"]["items"]["$ref"],
@@ -893,7 +913,7 @@ async fn a_chart_answers_its_currency_its_interval_and_every_bar_of_its_range() 
 }
 
 #[tokio::test]
-async fn lite_is_refused_the_month_and_the_year_of_any_id_and_pro_sees_them() {
+async fn lite_is_refused_the_year_everything_and_a_past_month_of_any_id_and_pro_sees_them() {
     let gone = bitcoin();
     let id = gone.id.to_string();
     let fixture = Fixture::with(FakeInstruments::default().and_delisted([gone]));
@@ -902,7 +922,9 @@ async fn lite_is_refused_the_month_and_the_year_of_any_id_and_pro_sees_them() {
         ("day", "1m"),
         ("week", "1h"),
         ("month", "1h"),
+        ("month&before=2025-03-15", "1h"),
         ("year", "1d"),
+        ("all", "1d"),
     ] {
         let query = format!("?range={range}");
         let seen = fixture.chart(PRO_TOKEN, &id, &query).await.json();
@@ -910,13 +932,19 @@ async fn lite_is_refused_the_month_and_the_year_of_any_id_and_pro_sees_them() {
         let unknown = fixture.chart(PRO_TOKEN, UNKNOWN_ID, &query).await;
         assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
     }
-    for query in ["?range=month", "?range=year"] {
+    for query in [
+        "?range=year",
+        "?range=all",
+        "?range=month&before=2025-03-15",
+        // The plan is judged before the day.
+        "?range=month&before=2000-01-01",
+    ] {
         for id in [id.as_str(), UNKNOWN_ID] {
             let refused = fixture.chart(TOKEN, id, query).await;
             assert_error(&refused, 403, "PLAN_REQUIRED");
         }
     }
-    for query in ["?range=day", "?range=week"] {
+    for query in ["?range=day", "?range=week", "?range=month"] {
         assert_eq!(fixture.chart(TOKEN, &id, query).await.status, 200);
     }
 }
@@ -932,6 +960,48 @@ async fn a_range_missing_or_unknown_is_refused() {
     ] {
         let refused = fixture.chart(TOKEN, UNKNOWN_ID, query).await;
         assert_fields(&refused, &json!({ "range": [message] }));
+    }
+}
+
+#[tokio::test]
+async fn a_before_that_is_no_day_it_may_be_or_comes_with_another_range_is_refused() {
+    let bitcoin = bitcoin();
+    let id = bitcoin.id.to_string();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin]));
+
+    for (query, fields) in [
+        (
+            "month&before=2026-12-23",
+            json!({ "before": [IS_NOT_VALID] }),
+        ),
+        (
+            "month&before=2024-12-20",
+            json!({ "before": [IS_NOT_VALID] }),
+        ),
+        (
+            "month&before=2026-3-15",
+            json!({ "before": [IS_NOT_VALID] }),
+        ),
+        ("month&before=", json!({ "before": [IS_NOT_VALID] })),
+        (
+            "week&before=2026-03-15",
+            json!({ "before": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            "all&before=2026-03-15",
+            json!({ "before": [IS_NOT_ACCEPTED] }),
+        ),
+        (
+            "decade&before=soon",
+            json!({ "before": [IS_NOT_VALID], "range": [IS_NOT_ACCEPTED] }),
+        ),
+    ] {
+        let query = format!("?range={query}");
+        assert_fields(&fixture.chart(PRO_TOKEN, &id, &query).await, &fields);
+    }
+    for day in ["2026-12-22", "2024-12-21"] {
+        let query = format!("?range=month&before={day}");
+        assert_eq!(fixture.chart(PRO_TOKEN, &id, &query).await.status, 200);
     }
 }
 
@@ -986,6 +1056,84 @@ async fn a_whole_day_of_the_busiest_instrument_stays_under_64_kb_compressed() {
     println!("a day of minutes is {compressed} bytes in gzip");
     // Over 30 KB, so that the numbers are not ones that compress to nothing.
     assert!((30_000..=64 * 1024).contains(&compressed), "{compressed}");
+}
+
+// The largest answer of `all`: 1,000 days, one more of which makes it weeks.
+#[tokio::test]
+async fn everything_of_the_busiest_instrument_stays_under_64_kb_compressed_by_days_and_by_weeks() {
+    let bitcoin = bitcoin();
+    let id = bitcoin.id.to_string();
+    let fixture = Fixture::with(FakeInstruments::with([bitcoin.clone()]));
+    let (mut cents, mut state) = (8_825_050, 7);
+    let today = datetime!(2026-12-21 05:00 UTC);
+    let mut days = |ago: std::ops::Range<i64>| {
+        let day = ago.rev().map(|ago| {
+            let start = today - Duration::days(ago);
+            let figures = busy_minute(start, &mut cents, &mut state).figures();
+            InstrumentBar {
+                instrument: bitcoin.id,
+                bar: Bar::new(BarInterval::Day, start, figures).unwrap(),
+            }
+        });
+        day.collect::<Vec<_>>()
+    };
+
+    for (ago, interval, bars) in [(0..1_000, "1d", 1_000), (1_000..5_610, "1w", 803)] {
+        let given = days(ago);
+        fixture.markets.bars.save(&given).await.unwrap();
+        let all = fixture.chart(PRO_TOKEN, &id, "?range=all").await;
+
+        assert_eq!(all.header("content-encoding"), Some("gzip"));
+        let compressed = all.bytes().len();
+        println!("{bars} bars of {interval} are {compressed} bytes in gzip");
+        assert!((15_000..=64 * 1024).contains(&compressed), "{compressed}");
+        let plain = fixture
+            .send(
+                "GET",
+                PRO_TOKEN,
+                &format!("/api/v1/markets/{id}/bars?range=all"),
+            )
+            .await
+            .json();
+        assert_eq!(plain["data"]["interval"], interval);
+        assert_eq!(plain["data"]["bars"].as_array().unwrap().len(), bars);
+    }
+}
+
+#[tokio::test]
+async fn a_trend_history_answers_its_points_and_its_disclaimer_to_pro_alone() {
+    let bitcoin = bitcoin();
+    let id = bitcoin.id.to_string();
+    let catalog = FakeInstruments::default().and_delisted([bitcoin.clone()]);
+    let fixture = Fixture::with(catalog);
+    rank(&fixture, std::slice::from_ref(&bitcoin), &[]).await;
+
+    for (range, interval, start) in [
+        ("week", "1h", "2026-12-21T17:00:00.000Z"),
+        ("month", "1h", "2026-12-21T17:00:00.000Z"),
+        ("year", "1d", "2026-12-21T05:00:00.000Z"),
+    ] {
+        let query = format!("?range={range}");
+        let history = fixture.trend_history(PRO_TOKEN, &id, &query).await;
+        assert_eq!(
+            history.json()["data"],
+            json!({
+                "interval": interval,
+                "points": [{ "startsAt": start, "rank": 1, "score": 50 }],
+                "disclaimer": "INFORMATIONAL_ONLY",
+            })
+        );
+        let unknown = fixture.trend_history(PRO_TOKEN, UNKNOWN_ID, &query).await;
+        assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
+        for id in [id.as_str(), UNKNOWN_ID] {
+            let refused = fixture.trend_history(TOKEN, id, &query).await;
+            assert_error(&refused, 403, "PLAN_REQUIRED");
+        }
+    }
+    for (query, message) in [("", "is required"), ("?range=day", IS_NOT_ACCEPTED)] {
+        let refused = fixture.trend_history(PRO_TOKEN, &id, query).await;
+        assert_fields(&refused, &json!({ "range": [message] }));
+    }
 }
 
 /// Ranks the instruments in the order given, each at 50, for `reasons`, at `NOW`.
