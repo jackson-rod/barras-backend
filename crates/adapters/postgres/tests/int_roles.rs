@@ -12,7 +12,9 @@
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
 //! the instrument catalog, which only the migrations write, while both still read it (BAR-33 plan);
 //! and `barras_ingest` alone writes the latest quotes and the bars (BAR-34 plan S1), and the
-//! headlines and their tags (BAR-37 plan, task 3), all of which `barras_api` still reads.
+//! headlines and their tags (BAR-37 plan, task 3), all of which `barras_api` still reads. Of billing,
+//! `barras_ingest` takes what its jobs and the purge need, and `barras_api` nothing of the ids left
+//! to delete at RevenueCat (BAR-54 plan R11).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::fs;
@@ -21,8 +23,17 @@ use std::sync::Arc;
 
 use barras_adapter_postgres::{
     CapitalDraftRepository, CapitalRepetitionRepository, CapitalSnapshotRepository, DatabaseUrl,
-    DeletionRepository, Pools, migrate,
+    DeletionRepository, NoticeRepository, Pools, RemovalRepository, SubscriptionRepository,
+    migrate,
 };
+use barras_billing::application::{
+    CustomerReader, PruneNotices, RemoveCustomers, RemoveCustomersInput, RenewSubscriptions,
+    RenewSubscriptionsInput,
+};
+use barras_billing::domain::customer::Customer;
+use barras_billing::domain::reading::{CustomerAnswer, NewReading, Prompt};
+use barras_billing::ports::{Kept, NoticeStore, RemovalStore, SubscriptionStore};
+use barras_billing::testing::{Fakes, at_hour, customer_id, subscription};
 use barras_capital::application::{RecordRepetitions, RecordedRepetitions};
 use barras_capital::ports::{DraftStore, SnapshotStore};
 use barras_identity::ports::{Purge, PurgeStore};
@@ -586,4 +597,173 @@ async fn before_the_migration_the_roles_run_and_give_nothing_on_the_transactions
     }
     // The snapshots read them at every stage.
     assert_eq!(reading(&mut ingest, "accounts").await, None);
+}
+
+/// Each step of the hourly job, of the two that delete and of the purge on the tables of billing, in
+/// an order in which every one succeeds with the right to make it, on Ana's.
+const BILLING_STEPS: [&str; 8] = [
+    "SELECT customer_id FROM barras.billing_customers WHERE next_read_at <= now() FOR UPDATE",
+    "INSERT INTO barras.subscriptions (user_id, subscription_id, gives_access, renews, state, \
+         store, environment) \
+         SELECT user_id, 'other', true, false, 'active', 'app_store', 'production' \
+         FROM barras.billing_customers",
+    "DELETE FROM barras.subscriptions WHERE subscription_id = 'other'",
+    "UPDATE barras.billing_customers SET read_at = now(), next_read_at = now()",
+    "DELETE FROM barras.subscription_events WHERE handled_at < now()",
+    "INSERT INTO barras.billing_removals (customer_id) \
+         SELECT customer_id FROM barras.billing_customers",
+    "SELECT customer_id FROM barras.billing_removals",
+    "DELETE FROM barras.billing_removals WHERE customer_id = gen_random_uuid()",
+];
+
+#[tokio::test]
+async fn barras_ingest_reads_the_subscriptions_again_and_barras_api_no_id_of_who_is_gone() {
+    let staged = Staged::start().await;
+    staged.ana();
+    staged.container.psql(&format!(
+        "INSERT INTO barras.billing_customers \
+             (user_id, customer_id, created_at, read_at, next_read_at) \
+             VALUES ('{ANA}', gen_random_uuid(), now(), now(), now()); \
+         INSERT INTO barras.subscription_events (notice_id, kind, handled_at) \
+             VALUES ('n-1', 'RENEWAL', now() - interval '91 days')"
+    ));
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    let mut api = staged.connect_as("barras_api").await;
+
+    for step in BILLING_STEPS {
+        assert_eq!(running(&mut ingest, step).await, None, "{step}");
+    }
+    for refused in [
+        "INSERT INTO barras.billing_customers DEFAULT VALUES",
+        "UPDATE barras.billing_customers SET customer_id = gen_random_uuid()",
+        "DELETE FROM barras.billing_customers",
+        "UPDATE barras.subscriptions SET gives_access = true",
+        "SELECT notice_id FROM barras.subscription_events",
+        "SELECT kind FROM barras.subscription_events",
+        "INSERT INTO barras.subscription_events DEFAULT VALUES",
+        "UPDATE barras.billing_removals SET customer_id = gen_random_uuid()",
+    ] {
+        let refusal = running(&mut ingest, refused).await;
+        assert_eq!(refusal.as_deref(), Some(REFUSED), "{refused}");
+    }
+    let changed = staged.changed_by_ingest("billing_customers");
+    assert_eq!(changed, "next_read_at,read_at");
+
+    for table in ["billing_customers", "subscriptions", "subscription_events"] {
+        assert_eq!(reading(&mut api, table).await, None, "{table}");
+    }
+    let removals = reading(&mut api, "billing_removals").await;
+    assert_eq!(removals.as_deref(), Some(REFUSED));
+}
+
+// The real purge and the real job, with the rights of their role.
+#[tokio::test]
+async fn as_barras_ingest_a_reading_is_kept_and_a_purge_leaves_the_id_to_remove() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let user = UserId::from_uuid(Uuid::parse_str(ANA).unwrap());
+    let ana = Customer {
+        user,
+        id: customer_id(1),
+    };
+    let api = SubscriptionRepository::new(&staged.pools_as("barras_api"));
+    api.keep_customer(user, ana.id, at_hour(0)).await.unwrap();
+    let pools = staged.pools_as("barras_ingest");
+    let job = SubscriptionRepository::for_a_job(&pools);
+    let removals = RemovalRepository::new(&pools);
+    let reading = NewReading {
+        started_at: at_hour(1),
+        prompt: Prompt::Job,
+        answer: CustomerAnswer::Known(vec![subscription("a")]),
+    };
+
+    let kept = job.keep(ana, reading).await.unwrap();
+    let due = job.due(at_hour(999), None, 1).await.unwrap()[0];
+    job.postpone(due, at_hour(1_000)).await.unwrap();
+    let purge = DeletionRepository::new(&pools)
+        .purge(user, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+
+    assert!(matches!(kept, Kept::Replaced { .. }));
+    assert!(matches!(purge, Purge::Deleted { .. }), "{purge:?}");
+    assert_eq!(staged.count("billing_customers"), "0");
+    assert_eq!(staged.count("subscriptions"), "0");
+    assert_eq!(removals.pending(None, 9).await.unwrap(), [ana.id]);
+    removals.forget(ana.id).await.unwrap();
+    assert_eq!(staged.count("billing_removals"), "0");
+    let pruned = NoticeRepository::new(&pools).prune(at_hour(0)).await;
+    assert_eq!(pruned.unwrap(), 0);
+}
+
+// The three jobs of billing whole, on what a purge and a notice leave them.
+#[tokio::test]
+async fn the_jobs_of_billing_run_as_barras_ingest() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let user = UserId::from_uuid(Uuid::parse_str(ANA).unwrap());
+    let api = staged.pools_as("barras_api");
+    let subscriptions = SubscriptionRepository::new(&api);
+    let id = subscriptions
+        .keep_customer(user, customer_id(1), at_hour(0))
+        .await
+        .unwrap();
+    let first = NewReading {
+        started_at: at_hour(0),
+        prompt: Prompt::Job,
+        answer: CustomerAnswer::Known(vec![subscription("a")]),
+    };
+    subscriptions
+        .keep(Customer { user, id }, first)
+        .await
+        .unwrap();
+    staged.container.psql(
+        "UPDATE barras.billing_customers SET next_read_at = read_at; \
+         INSERT INTO barras.subscription_events (notice_id, kind, handled_at) \
+         VALUES ('old', 'RENEWAL', '1969-01-01Z')",
+    );
+    let gone = customer_id(2);
+    staged.container.psql(&format!(
+        "INSERT INTO barras.billing_removals (customer_id) VALUES ('{}')",
+        gone.expose()
+    ));
+    let fakes = Fakes::default();
+    fakes.revenuecat.know(id, vec![]);
+    let pools = staged.pools_as("barras_ingest");
+    let store = Arc::new(SubscriptionRepository::for_a_job(&pools));
+
+    let renewed = RenewSubscriptions {
+        store: store.clone(),
+        reader: CustomerReader {
+            store,
+            ..fakes.reader()
+        },
+        clock: fakes.clock.clone(),
+    }
+    .execute(RenewSubscriptionsInput { stopped: &|| false })
+    .await
+    .unwrap();
+    let remove = RemoveCustomers {
+        removals: Arc::new(RemovalRepository::new(&pools)),
+        ..fakes.remove_customers()
+    };
+    let input = RemoveCustomersInput { stopped: &|| false };
+    let asked = remove.execute(input).await.unwrap();
+    let input = RemoveCustomersInput { stopped: &|| false };
+    let removed = remove.execute(input).await.unwrap();
+    let pruned = PruneNotices {
+        notices: Arc::new(NoticeRepository::new(&pools)),
+        clock: fakes.clock.clone(),
+    }
+    .execute()
+    .await
+    .unwrap();
+
+    assert_eq!((renewed.read, renewed.failed), (1, 0), "{renewed:?}");
+    assert_eq!((asked.asked, asked.failed), (1, 0), "{asked:?}");
+    assert_eq!((removed.gone, removed.failed), (1, 0), "{removed:?}");
+    assert_eq!(pruned, 1);
+    assert_eq!(fakes.revenuecat.removed(), [gone]);
+    assert_eq!(staged.count("subscriptions"), "0");
+    assert_eq!(staged.count("billing_removals"), "0");
 }

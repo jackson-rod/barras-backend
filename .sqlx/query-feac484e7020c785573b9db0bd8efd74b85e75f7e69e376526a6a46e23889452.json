@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.subscription_events WHERE handled_at < $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "feac484e7020c785573b9db0bd8efd74b85e75f7e69e376526a6a46e23889452"
+}

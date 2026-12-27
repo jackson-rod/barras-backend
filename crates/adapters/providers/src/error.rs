@@ -106,6 +106,9 @@ pub(crate) enum Kind {
     /// JSON, but its results do not count the messages of the request: one result per message,
     /// in order, is the document a sender reads.
     ResultsMiscounted,
+    /// A subscription, or a list of them, that is not whole: one that Barras cannot read, one that
+    /// comes twice, or pages that lead nowhere or never end.
+    NotTheSubscriptions,
     /// JSON, but not the one series asked for.
     NotTheSeries,
     /// JSON, but a value of the series names no period, or two name one.
@@ -163,6 +166,9 @@ impl fmt::Display for Cause {
                 f.write_str("the body is not the document expected: it is no RSS feed")
             }
             Kind::BodyNotJson => f.write_str("the request's body could not be written as JSON"),
+            Kind::NotTheSubscriptions => f.write_str(
+                "the body is not the document expected: it is not the whole list of subscriptions",
+            ),
             Kind::ResultsMiscounted => f.write_str(
                 "the body is not the document expected: its results do not count the messages sent",
             ),
@@ -415,6 +421,7 @@ mod tests {
             Kind::NotAFeed,
             Kind::BodyNotJson,
             Kind::ResultsMiscounted,
+            Kind::NotTheSubscriptions,
             Kind::NotTheSeries,
             Kind::PeriodsMisnumbered,
             Kind::RowsAtTheLimit,
@@ -440,6 +447,7 @@ mod tests {
                 "the body is not the document expected: it is no RSS feed",
                 "the request's body could not be written as JSON",
                 "the body is not the document expected: its results do not count the messages sent",
+                "the body is not the document expected: it is not the whole list of subscriptions",
                 "the body is not the document expected: it holds not the one series asked for",
                 "the body is not the document expected: a value names no period, or two name one",
                 "the body is not the document expected: it holds as many rows as were allowed",

@@ -10,6 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use jsonwebtoken::jwk::{AlgorithmParameters, Jwk};
 use jsonwebtoken::{Algorithm, EncodingKey};
+use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 
 use crate::PublishedKey;
@@ -22,6 +23,17 @@ pub use soft_authenticator::SoftAuthenticator;
 const PKCS8_V1_PREFIX: [u8; 16] = [
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ];
+
+/// The signature RevenueCat sends with the notice `body`, made at `at` in Unix seconds with
+/// `secret`, for the header of the webhook.
+pub fn sign_notice(secret: &str, body: &[u8], at: i64) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let mut signed = format!("{at}.").into_bytes();
+    signed.extend_from_slice(body);
+    let mac = hmac::sign(&key, &signed);
+    let hex: Vec<String> = mac.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("t={at},v1={}", hex.concat())
+}
 
 /// The `kid` under which the tests' RSA key is published, and which its tokens name.
 pub const ID_TOKEN_KID: &str = "test-rsa";

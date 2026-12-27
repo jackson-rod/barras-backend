@@ -73,6 +73,11 @@ impl RateKey {
         }
     }
 
+    /// All requests together, for a limit that everybody shares.
+    pub(crate) fn everybody() -> Self {
+        Self("everybody".to_owned())
+    }
+
     /// A digest, such as an email address's, in lower-case hex: 64 characters and never a `:`,
     /// so that the caller's text never reaches a key (plan, refinement 13).
     pub fn digest(bytes: &[u8; 32]) -> Self {

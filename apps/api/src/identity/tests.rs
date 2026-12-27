@@ -11,8 +11,10 @@ use barras_identity::domain::id_token::IdToken;
 use barras_identity::domain::provider::Provider;
 use barras_identity::testing::{FakeSecurityEvents, credential, unnamed};
 use barras_kernel::AppError;
+use serde_json::json;
 
 use super::*;
+use crate::tests::support::logged;
 
 const PEER: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
@@ -460,4 +462,26 @@ async fn offline_each_port_refuses_by_its_kind_of_failure() {
         RetentionDigester::address(&unwired, &email()),
         RetentionDigest::from_bytes([0; 32])
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_plan_that_could_not_be_read_is_one_warning_that_names_nobody() {
+    let error = store_unavailable();
+    let billed = BillingPorts::offline().plans();
+
+    for plans in [billed.as_ref(), &Unwired] {
+        let ((), text, lines) = logged(async { plans.report_unread(&error) }).await;
+
+        assert_eq!(lines.len(), 1, "{text}");
+        assert_eq!(lines[0]["level"], "WARN", "{text}");
+        assert_eq!(
+            lines[0]["fields"],
+            json!({
+                "message": "a plan could not be read: the session went on with Lite",
+                "code": "IDENTITY_UNAVAILABLE",
+                "error": "the identity store is unavailable: \
+                          identity is not wired: this app serves no requests",
+            })
+        );
+    }
 }

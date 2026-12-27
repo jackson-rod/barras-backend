@@ -22,6 +22,8 @@ barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
 # The use case that writes the capital snapshots, which their job calls.
 barras-capital.workspace = true
+# The subscriptions read again, the customers removed and the old notices.
+barras-billing.workspace = true
 # The job that warns and deletes accounts: identity's use case, its ports and its emails, and the
 # rule of an address, which `INGEST_EMAIL_FROM` follows.
 barras-identity.workspace = true
@@ -60,6 +62,8 @@ barras-adapter-http = { workspace = true, features = ["testing"] }
 barras-adapter-providers = { workspace = true, features = ["testing"] }
 # Identity's fakes, on which the purge's job is tested; `testing` is on only here.
 barras-identity = { workspace = true, features = ["testing"] }
+# The RevenueCat of the tests of billing's jobs.
+barras-billing = { workspace = true, features = ["testing"] }
 # Indicators' fakes; `testing` is on only here.
 barras-indicators = { workspace = true, features = ["testing"] }
 # `FixedClock`, the time the rates' jobs run at in the tests; `testing` is on only here.

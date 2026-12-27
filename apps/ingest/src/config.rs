@@ -4,9 +4,12 @@ use std::net::SocketAddr;
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::{SmtpUrl, SourceUrl, StreamUrl};
+use barras_adapter_providers::{RevenueCatProject, SmtpUrl, SourceUrl, StreamUrl};
 use barras_adapter_redis::ValkeyUrl;
-use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
+use barras_billing::domain::reading::TestPurchases;
+use barras_bootstrap::{
+    AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret, ServiceSecret,
+};
 use barras_identity::domain::email_address::EmailAddress;
 
 pub(crate) const APP_ENV: &str = "APP_ENV";
@@ -25,8 +28,15 @@ const INGEST_BITSTAMP_REST_URL: &str = "INGEST_BITSTAMP_REST_URL";
 const INGEST_EL_ESPECTADOR_URL: &str = "INGEST_EL_ESPECTADOR_URL";
 const INGEST_OECD_URL: &str = "INGEST_OECD_URL";
 const INGEST_BANK_RATES_URL: &str = "INGEST_BANK_RATES_URL";
+const INGEST_REVENUECAT_PROJECT: &str = "INGEST_REVENUECAT_PROJECT";
+const INGEST_REVENUECAT_SECRET_KEY: &str = "INGEST_REVENUECAT_SECRET_KEY";
+const INGEST_REVENUECAT_TEST_PURCHASES: &str = "INGEST_REVENUECAT_TEST_PURCHASES";
 
-/// Every setting of the binary. Each one is required: a default in code would be a second
+/// What production's test purchases, refused for counting, are expected to be.
+const NOT_IN_PRODUCTION: &str =
+    "ignored in production, where a purchase that costs nothing gives nothing";
+
+/// Every setting of the binary. Each one but `billing` is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
 #[derive(Debug)]
 pub struct IngestConfig {
@@ -62,9 +72,26 @@ pub struct IngestConfig {
     pub oecd_url: ApiUrlValue,
     /// The dataset of the banks' rates on datos.gov.co, which the job `bank_rates` reads.
     pub bank_rates_url: ApiUrlValue,
+    /// RevenueCat, which `renew_subscriptions` and `remove_billing_customers` ask; with none,
+    /// neither runs (BAR-54 plan R12).
+    pub billing: Option<BillingConfig>,
+    /// Whether the stores' test purchases give Pro, as `barras-api` has it.
+    pub test_purchases: TestPurchasesValue,
 }
 
 impl IngestConfig {
+    /// The variables that go together, both or none: without them the jobs that ask RevenueCat do
+    /// not run.
+    pub const BILLING: [&str; 2] = [INGEST_REVENUECAT_PROJECT, INGEST_REVENUECAT_SECRET_KEY];
+
+    /// The variables an environment may leave out: those of billing, and whether test purchases
+    /// count, which they do not unless it says so.
+    pub const OPTIONAL: [&str; 3] = [
+        INGEST_REVENUECAT_PROJECT,
+        INGEST_REVENUECAT_SECRET_KEY,
+        INGEST_REVENUECAT_TEST_PURCHASES,
+    ];
+
     /// Every variable the configuration reads, in the order it reads them.
     pub const VARIABLES: &[&str] = &[
         APP_ENV,
@@ -83,6 +110,9 @@ impl IngestConfig {
         INGEST_EL_ESPECTADOR_URL,
         INGEST_OECD_URL,
         INGEST_BANK_RATES_URL,
+        INGEST_REVENUECAT_PROJECT,
+        INGEST_REVENUECAT_SECRET_KEY,
+        INGEST_REVENUECAT_TEST_PURCHASES,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -103,6 +133,8 @@ impl IngestConfig {
         let el_espectador_url = env.required(INGEST_EL_ESPECTADOR_URL);
         let oecd_url = env.required(INGEST_OECD_URL);
         let bank_rates_url = env.required(INGEST_BANK_RATES_URL);
+        let billing = billing(&mut env);
+        let test_purchases = test_purchases(&mut env, app_env);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -121,9 +153,88 @@ impl IngestConfig {
                 el_espectador_url: el_espectador_url?,
                 oecd_url: oecd_url?,
                 bank_rates_url: bank_rates_url?,
+                billing: billing?,
+                test_purchases: test_purchases?,
             })
         })();
         env.finish(config)
+    }
+}
+
+/// RevenueCat's settings, or none when neither is set; `None` when only one is, the other named as
+/// missing.
+fn billing(env: &mut Environment) -> Option<Option<BillingConfig>> {
+    if !env.any_is_set(&IngestConfig::BILLING) {
+        return Some(None);
+    }
+    let project = env.required(INGEST_REVENUECAT_PROJECT);
+    let secret_key = env.required(INGEST_REVENUECAT_SECRET_KEY);
+    Some(Some(BillingConfig {
+        project: project?,
+        secret_key: secret_key?,
+    }))
+}
+
+/// Whether test purchases count: not unless the environment says so, and never in production. While
+/// `APP_ENV` is missing or not valid, that variable is named already.
+fn test_purchases(env: &mut Environment, app_env: Option<AppEnv>) -> Option<TestPurchasesValue> {
+    if !env.any_is_set(&[INGEST_REVENUECAT_TEST_PURCHASES]) {
+        return Some(TestPurchasesValue(TestPurchases::Drop));
+    }
+    let value: TestPurchasesValue = env.required(INGEST_REVENUECAT_TEST_PURCHASES)?;
+    if app_env == Some(AppEnv::Production) && value.get() == TestPurchases::Count {
+        env.refuse(INGEST_REVENUECAT_TEST_PURCHASES, NOT_IN_PRODUCTION);
+        return None;
+    }
+    Some(value)
+}
+
+/// What the jobs need of RevenueCat, whole.
+#[derive(Debug)]
+pub struct BillingConfig {
+    pub project: RevenueCatProjectValue,
+    /// Reads what a customer bought, and deletes customers.
+    pub secret_key: Secret<ServiceSecret>,
+}
+
+/// The project of RevenueCat, read from a variable as the providers adapter's rule accepts it. It is
+/// no secret.
+#[derive(Debug)]
+pub struct RevenueCatProjectValue(RevenueCatProject);
+
+impl RevenueCatProjectValue {
+    pub fn get(&self) -> &RevenueCatProject {
+        &self.0
+    }
+}
+
+impl FromEnvValue for RevenueCatProjectValue {
+    const EXPECTED: &'static str = "the project's id, 1 to 64 letters, digits, _ and -";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        RevenueCatProject::parse(raw).map(Self)
+    }
+}
+
+/// Whether test purchases count, read from a variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestPurchasesValue(TestPurchases);
+
+impl TestPurchasesValue {
+    pub fn get(self) -> TestPurchases {
+        self.0
+    }
+}
+
+impl FromEnvValue for TestPurchasesValue {
+    const EXPECTED: &'static str = "one of counted, ignored";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        match raw {
+            "counted" => Some(Self(TestPurchases::Count)),
+            "ignored" => Some(Self(TestPurchases::Drop)),
+            _ => None,
+        }
     }
 }
 
@@ -349,6 +460,7 @@ mod tests {
 
     /// What the tests keep secret; no output may show it.
     const PASSWORD: &str = "hunter2-secret";
+    const REVENUECAT_KEY: &str = "sk_hunter3_of_a_test";
 
     const EL_ESPECTADOR: &str =
         "https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/";
@@ -399,6 +511,9 @@ mod tests {
             ("INGEST_EL_ESPECTADOR_URL", EL_ESPECTADOR),
             ("INGEST_OECD_URL", OECD),
             ("INGEST_BANK_RATES_URL", BANK_RATES),
+            ("INGEST_REVENUECAT_PROJECT", "proj1ab2c3d4"),
+            ("INGEST_REVENUECAT_SECRET_KEY", REVENUECAT_KEY),
+            ("INGEST_REVENUECAT_TEST_PURCHASES", "ignored"),
         ];
         let pairs: Vec<(&str, String)> = valid
             .iter()
@@ -409,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sixteen_variables_are_read_into_their_types() {
+    fn the_nineteen_variables_are_read_into_their_types() {
         let config = IngestConfig::from_env(environment(&[])).unwrap();
 
         assert_eq!(config.env, AppEnv::Production);
@@ -441,6 +556,74 @@ mod tests {
         assert_eq!(config.el_espectador_url.get().url().as_str(), EL_ESPECTADOR);
         assert_eq!(config.oecd_url.get().url().as_str(), OECD);
         assert_eq!(config.bank_rates_url.get().url().as_str(), BANK_RATES);
+        assert_eq!(config.test_purchases.get(), TestPurchases::Drop);
+        let billing = config.billing.unwrap();
+        assert_eq!(
+            Some(billing.project.get()),
+            RevenueCatProject::parse("proj1ab2c3d4").as_ref()
+        );
+        assert_eq!(billing.secret_key.expose().as_str(), REVENUECAT_KEY);
+    }
+
+    #[test]
+    fn revenuecat_s_project_and_key_go_together_and_an_empty_one_counts_as_missing() {
+        let neither = environment(&IngestConfig::BILLING.map(|name| (name, "")));
+        assert!(IngestConfig::from_env(neither).unwrap().billing.is_none());
+
+        for name in IngestConfig::BILLING {
+            let error = IngestConfig::from_env(environment(&[(name, "")])).unwrap_err();
+
+            assert_eq!(summary(&error), [(name, ProblemKind::Missing)]);
+        }
+        let not_one = [("INGEST_REVENUECAT_PROJECT", "a/b")];
+        let error = IngestConfig::from_env(environment(&not_one)).unwrap_err();
+        let named = [("INGEST_REVENUECAT_PROJECT", ProblemKind::Invalid)];
+        assert_eq!(summary(&error), named);
+    }
+
+    #[test]
+    fn a_secret_of_revenuecat_with_white_space_around_it_or_too_short_is_refused_by_its_name() {
+        for name in ["INGEST_REVENUECAT_SECRET_KEY"] {
+            for value in [
+                " sk_hunter5_of_a_test",
+                "sk_hunter5_of_a_test\n",
+                "sk_hunter5_shor",
+            ] {
+                let error = IngestConfig::from_env(environment(&[(name, value)])).unwrap_err();
+
+                assert_eq!(summary(&error), [(name, ProblemKind::Invalid)]);
+                assert!(!error.to_string().contains("hunter"), "{error}");
+            }
+            let shortest = environment(&[(name, "sk_hunter5_short")]);
+            assert!(IngestConfig::from_env(shortest).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_purchases_are_ignored_unless_the_configuration_says_otherwise() {
+        let name = "INGEST_REVENUECAT_TEST_PURCHASES";
+        for app_env in ["local", "staging", "production"] {
+            let env = environment(&[("APP_ENV", app_env), (name, "")]);
+
+            let config = IngestConfig::from_env(env).unwrap();
+
+            assert_eq!(config.test_purchases.get(), TestPurchases::Drop);
+        }
+    }
+
+    #[test]
+    fn test_purchases_count_anywhere_but_in_production() {
+        let name = "INGEST_REVENUECAT_TEST_PURCHASES";
+        let read = |app_env, value| {
+            IngestConfig::from_env(environment(&[("APP_ENV", app_env), (name, value)]))
+        };
+
+        let staging = read("staging", "counted").unwrap();
+        assert_eq!(staging.test_purchases.get(), TestPurchases::Count);
+        for (app_env, value) in [("production", "counted"), ("staging", "true")] {
+            let error = read(app_env, value).unwrap_err();
+            assert_eq!(summary(&error), [(name, ProblemKind::Invalid)]);
+        }
     }
 
     #[test]
@@ -453,6 +636,7 @@ mod tests {
         assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
         assert!(shown.contains("valkey_url: [redacted]"), "{shown}");
         assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(!shown.contains(REVENUECAT_KEY), "{shown}");
         assert!(!shown.contains("db.example"), "{shown}");
         assert!(!shown.contains("smtp.example"), "{shown}");
         assert!(!shown.contains("valkey.example"), "{shown}");
@@ -466,6 +650,7 @@ mod tests {
 
         let every_variable: Vec<_> = IngestConfig::VARIABLES
             .iter()
+            .filter(|name| !IngestConfig::OPTIONAL.contains(name))
             .map(|&name| (name, ProblemKind::Missing))
             .collect();
         assert_eq!(summary(&error), every_variable);
@@ -488,6 +673,9 @@ mod tests {
                 "INGEST_EL_ESPECTADOR_URL",
                 "INGEST_OECD_URL",
                 "INGEST_BANK_RATES_URL",
+                "INGEST_REVENUECAT_PROJECT",
+                "INGEST_REVENUECAT_SECRET_KEY",
+                "INGEST_REVENUECAT_TEST_PURCHASES",
             ]
         );
     }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
-use reqwest::{Client, RequestBuilder, Response, redirect};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect};
 use rustls::crypto::ring;
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -15,13 +15,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::error::Category;
 use thiserror::Error;
+use tokio::time::{Instant, timeout_at};
 use url::{Host, Url};
 
 use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
 use crate::pace::Pace;
-use crate::retry::{RandomJitter, Retry, retrying};
+use crate::retry::{ATTEMPTS, Attempts, RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
 /// version, as in `barras-ingest/0.1.0`, naming no person and no company contact (BAR-6 spec
@@ -59,6 +60,8 @@ pub struct ClientSettings {
     /// The longest body read, in bytes: 8 MiB by default. A longer one is an answer the adapter
     /// cannot read, so that no source can fill the memory.
     pub max_body_bytes: usize,
+    /// How many attempts a request gets at most, the first included: 3 by default.
+    pub attempts: u32,
 }
 
 impl Default for ClientSettings {
@@ -67,6 +70,7 @@ impl Default for ClientSettings {
             connect_timeout: Duration::from_secs(2),
             request_timeout: Duration::from_secs(10),
             max_body_bytes: 8 * 1024 * 1024,
+            attempts: ATTEMPTS,
         }
     }
 }
@@ -177,7 +181,8 @@ impl ProviderClient {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
-        retrying(self.provider, &RandomJitter, Retry::Always, || {
+        let attempts = Attempts::at_most(self.settings.attempts, Retry::Always);
+        retrying(self.provider, &RandomJitter, attempts, || {
             let request = self.http.get(url.clone());
             self.attempt(request.header(ACCEPT, self.accept.clone()), &decode)
         })
@@ -214,7 +219,8 @@ impl ProviderClient {
         let body = serde_json::to_vec(body)
             .map_err(|_| ProviderError::UnexpectedResponse(Cause::new(Kind::BodyNotJson)))?;
         let json_type = HeaderValue::from_static("application/json");
-        retrying(self.provider, &RandomJitter, Retry::UnlessSent, || {
+        let attempts = Attempts::at_most(self.settings.attempts, Retry::UnlessSent);
+        retrying(self.provider, &RandomJitter, attempts, || {
             let request = self
                 .http
                 .post(url.clone())
@@ -225,6 +231,72 @@ impl ProviderClient {
             self.attempt(request, &decode)
         })
         .await
+    }
+
+    /// Gets, or deletes, `url` with `call`'s token, by its deadline, and reads the answer with
+    /// `decode`; `None` when it is a 404 whose body `call.is_missing` accepts, the source's own
+    /// word that it does not have the thing, which counts as a success. Any other 404, such as a
+    /// wrong base URL's, is refused. Both methods are idempotent, so both are made again by a GET's
+    /// rule; the attempts, the waits between them and the wait for a turn all end at the deadline,
+    /// and an attempt it cuts counts as a timeout.
+    pub(crate) async fn ask<T>(
+        &self,
+        method: Idempotent,
+        url: &Url,
+        call: &Call<'_>,
+        decode: impl Fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<Option<T>, ProviderError> {
+        if !is_allowed_origin(url) {
+            return Err(ProviderError::InsecureOrigin);
+        }
+        let out_of_time = |_| ProviderError::Timeout(Cause::new(Kind::NoAnswerWithin(call.within)));
+        let method = match method {
+            Idempotent::Get => Method::GET,
+            Idempotent::Delete => Method::DELETE,
+        };
+        let attempts =
+            Attempts::at_most(self.settings.attempts, Retry::Always).until(call.deadline);
+        let answer = retrying(self.provider, &RandomJitter, attempts, || async {
+            if let Some(pace) = &self.pace {
+                pace.turn().await;
+            }
+            let request = self
+                .http
+                .request(method.clone(), url.clone())
+                .header(AUTHORIZATION, call.bearer.header().clone())
+                .header(ACCEPT, self.accept.clone());
+            let exchange = async {
+                timeout_at(
+                    call.deadline,
+                    self.exchange_or_missing(request, call, &decode),
+                )
+                .await
+                .map_err(out_of_time)?
+            };
+            self.series.time(exchange).await
+        });
+        timeout_at(call.deadline, answer)
+            .await
+            .map_err(out_of_time)?
+    }
+
+    async fn exchange_or_missing<T>(
+        &self,
+        request: RequestBuilder,
+        call: &Call<'_>,
+        decode: &impl Fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<Option<T>, ProviderError> {
+        let response = self.send(request).await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            let status = StatusCode::NOT_FOUND.as_u16();
+            let body = self.body(response).await?;
+            return if (call.is_missing)(&body) {
+                Ok(None)
+            } else {
+                Err(ProviderError::Rejected { status })
+            };
+        }
+        self.read(response, decode).await.map(Some)
     }
 
     /// One attempt: the exchange of `request`, counted and timed from its turn.
@@ -244,10 +316,20 @@ impl ProviderClient {
         request: RequestBuilder,
         decode: &impl Fn(&[u8]) -> Result<T, Cause>,
     ) -> Result<T, ProviderError> {
-        let response = request
-            .send()
-            .await
-            .map_err(|error| self.broke_off(&error))?;
+        let response = self.send(request).await?;
+        self.read(response, decode).await
+    }
+
+    async fn send(&self, request: RequestBuilder) -> Result<Response, ProviderError> {
+        request.send().await.map_err(|error| self.broke_off(&error))
+    }
+
+    /// What `response` says: the error of its status, or its body as `decode` reads it.
+    async fn read<T>(
+        &self,
+        response: Response,
+        decode: &impl Fn(&[u8]) -> Result<T, Cause>,
+    ) -> Result<T, ProviderError> {
         // A `Retry-After` date counts from the wall clock, on which the source wrote it.
         if let Some(error) =
             error_of_status(response.status(), response.headers(), SystemTime::now())
@@ -297,6 +379,38 @@ impl ProviderClient {
             ProviderError::Unavailable(Cause::new(Kind::ConnectionFailed))
         } else {
             ProviderError::Unavailable(Cause::new(Kind::ExchangeFailed))
+        }
+    }
+}
+
+/// The method of a request with a token that is harmless twice.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Idempotent {
+    Get,
+    Delete,
+}
+
+/// What the requests of one call to a source share: its token, the time they have between them, and
+/// how the source says that it does not have what was asked for.
+pub(crate) struct Call<'a> {
+    bearer: &'a BearerToken,
+    within: Duration,
+    deadline: Instant,
+    is_missing: fn(&[u8]) -> bool,
+}
+
+impl<'a> Call<'a> {
+    /// A call that starts now and ends `within`.
+    pub(crate) fn starting(
+        bearer: &'a BearerToken,
+        within: Duration,
+        is_missing: fn(&[u8]) -> bool,
+    ) -> Self {
+        Self {
+            bearer,
+            within,
+            deadline: Instant::now() + within,
+            is_missing,
         }
     }
 }
@@ -583,13 +697,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_defaults_are_2_seconds_to_connect_10_for_an_attempt_and_8_mib_of_body() {
+    fn the_defaults_are_2_seconds_to_connect_10_for_each_of_3_attempts_and_8_mib_of_body() {
         assert_eq!(
             ClientSettings::default(),
             ClientSettings {
                 connect_timeout: Duration::from_secs(2),
                 request_timeout: Duration::from_secs(10),
                 max_body_bytes: 8 * 1024 * 1024,
+                attempts: 3,
             }
         );
     }

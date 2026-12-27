@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.subscriptions\n             (user_id, subscription_id, gives_access, ends_at, renews, state, store, environment,\n              management_link)\n         SELECT $1, given.*\n         FROM UNNEST($2::text[], $3::boolean[], $4::timestamptz[], $5::boolean[], $6::text[],\n                     $7::text[], $8::text[], $9::text[]) AS given",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "BoolArray",
+        "TimestamptzArray",
+        "BoolArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "adb2ec6f8ae584d5b18a1197f705237cb88eb8d88305a5a0754867c80230d5ea"
+}

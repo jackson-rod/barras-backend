@@ -26,14 +26,14 @@ pub struct Account {
 }
 
 impl Account {
-    /// The account as the app sees it. Every user is on Lite until the stage that sells Pro, so
-    /// this is the one place that says so (BAR-14 spec line 49; plan R4).
-    pub fn me(self) -> Me {
+    /// The account as the app sees it at `now`, on the plan `Plans` answered: an argument, so that
+    /// no caller can forget to ask (BAR-54 plan R1). A plan that has ended is Lite.
+    pub fn me(self, entitlements: Entitlements, now: OffsetDateTime) -> Me {
         Me {
             id: self.id,
             email: self.email,
             role: self.role,
-            entitlements: Entitlements::lite(),
+            entitlements: entitlements.in_force(now),
             consent_version: self.consent_version,
             consent_current: self.consent_current,
             created_at: self.created_at,
@@ -46,11 +46,13 @@ impl Account {
 
 #[cfg(test)]
 mod tests {
+    use barras_kernel::Plan;
+    use time::Duration;
+
     use super::*;
 
-    #[test]
-    fn me_keeps_the_account_and_puts_every_user_on_lite() {
-        let account = Account {
+    fn account() -> Account {
+        Account {
             id: UserId::generate(),
             email: EmailAddress::parse("ana@example.com").unwrap(),
             role: Role::Trader,
@@ -60,19 +62,35 @@ mod tests {
             name: Some(PersonName::parse("Ana").unwrap()),
             phone: Some(PhoneNumber::parse("+573001234567").unwrap()),
             deletion_due_at: Some(OffsetDateTime::UNIX_EPOCH),
-        };
+        }
+    }
 
-        let me = account.clone().me();
+    #[test]
+    fn me_keeps_the_account_and_takes_the_plan_it_is_given() {
+        let account = account();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let pro = Entitlements::new(Plan::Pro, Some(now + Duration::days(1)));
+
+        let me = account.clone().me(pro, now);
 
         assert_eq!(me.id, account.id);
         assert_eq!(me.email, account.email);
         assert_eq!(me.role, Role::Trader);
-        assert_eq!(me.entitlements, Entitlements::lite());
+        assert_eq!(me.entitlements, pro);
         assert_eq!(me.consent_version, account.consent_version);
         assert!(!me.consent_current);
         assert_eq!(me.created_at, account.created_at);
         assert_eq!(me.name, account.name);
         assert_eq!(me.phone, account.phone);
         assert_eq!(me.deletion_due_at, account.deletion_due_at);
+    }
+
+    #[test]
+    fn a_plan_that_has_ended_is_lite_with_no_end() {
+        let end = OffsetDateTime::UNIX_EPOCH;
+
+        let me = account().me(Entitlements::new(Plan::Pro, Some(end)), end);
+
+        assert_eq!(me.entitlements, Entitlements::lite());
     }
 }

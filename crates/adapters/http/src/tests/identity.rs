@@ -17,7 +17,8 @@ use barras_identity::domain::rotation::GRACE;
 use barras_identity::domain::sign_in::SignedIn;
 use barras_identity::testing::{FakeIssuer, Fakes, Limit, PEER, credential};
 use barras_kernel::{
-    Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Principal, Role, SessionId, UserId,
+    Clock, Entitlements, FixedTokens, PersonName, PhoneNumber, Plan, Principal, Role, SessionId,
+    UserId,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -487,6 +488,23 @@ async fn the_code_mailed_signs_a_new_user_up() {
             "deletionDueAt": null,
         })
     );
+}
+
+#[tokio::test]
+async fn me_shows_the_plan_until_its_end_and_lite_from_then_on() {
+    let (fixture, signed_in) = Fixture::signed_in().await;
+    let end = fixture.fakes.clock.now() + time::Duration::minutes(1);
+    let pro = Entitlements::new(Plan::Pro, Some(end));
+    fixture.fakes.plans.put(signed_in.user.id, pro);
+
+    let before = fixture.get_signed_in("/api/v1/me").await.json();
+    fixture.fakes.clock.set(end);
+    let after = fixture.get_signed_in("/api/v1/me").await.json();
+
+    assert_eq!(before["data"]["plan"], "PRO");
+    assert_eq!(before["data"]["planExpiresAt"], "1970-01-01T00:01:00.000Z");
+    assert_eq!(after["data"]["plan"], "LITE");
+    assert_eq!(after["data"]["planExpiresAt"], Value::Null);
 }
 
 #[tokio::test]

@@ -182,13 +182,17 @@ fn serve(database: &str, variables: &[(&str, &str)]) -> Serving {
 }
 
 #[test]
-fn an_empty_environment_stops_the_binary_naming_every_variable() {
+fn an_empty_environment_stops_the_binary_naming_every_variable_it_cannot_go_without() {
     let output = BinaryCommand::new(BINARY).run_within(PATIENCE);
 
     assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
     let lines: Vec<&str> = text(&output.stderr).lines().collect();
-    assert_eq!(lines.len(), IngestConfig::VARIABLES.len(), "{lines:?}");
-    for (line, name) in lines.iter().zip(IngestConfig::VARIABLES) {
+    let required: Vec<_> = IngestConfig::VARIABLES
+        .iter()
+        .filter(|name| !IngestConfig::OPTIONAL.contains(name))
+        .collect();
+    assert_eq!(lines.len(), required.len(), "{lines:?}");
+    for (line, name) in lines.iter().zip(required) {
         assert!(
             line.starts_with(&format!("{name} is missing: expected ")),
             "{line}"
@@ -421,6 +425,33 @@ fn with_no_source_only_the_jobs_without_a_switch_are_registered() {
         assert!(metrics.contains(&series), "{series}: {metrics}");
     }
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+}
+
+// Its database is unreachable, so no job finds anybody to ask RevenueCat about.
+#[test]
+fn the_jobs_that_ask_revenuecat_are_registered_once_it_is_configured_and_the_pruning_always() {
+    let configured = [
+        ("INGEST_REVENUECAT_PROJECT", "proj_test"),
+        ("INGEST_REVENUECAT_SECRET_KEY", "sk_test_key_of_16"),
+    ];
+    for (variables, asks) in [(&configured[..], true), (&[], false)] {
+        let serving = serve(&unreachable_database(), variables);
+
+        let metrics = get(serving.internal, "/metrics");
+        let output = serving.binary.terminate(PATIENCE);
+
+        let metrics = text(metrics.bytes());
+        for (job, registered) in [
+            ("renew_subscriptions", asks),
+            ("remove_billing_customers", asks),
+            ("prune_billing_notices", true),
+        ] {
+            let series = format!(r#"ingest_job_runs_total{{job="{job}",outcome="succeeded"}}"#);
+            assert_eq!(metrics.contains(&series), registered, "{series}: {metrics}");
+        }
+        assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+        assert!(!text(&output.stdout).contains("sk_test_key"));
+    }
 }
 
 /// Whether `line` is the event of a pruning that succeeded. The other jobs that run at start, the
@@ -805,7 +836,13 @@ fn sigterm_stops_the_binary_with_status_0() {
 
 #[test]
 fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
-    let serving = serve(&unreachable_database(), &[("APP_ENV", "production")]);
+    let serving = serve(
+        &unreachable_database(),
+        &[
+            ("APP_ENV", "production"),
+            ("INGEST_REVENUECAT_TEST_PURCHASES", "ignored"),
+        ],
+    );
 
     let health = get(serving.internal, "/health");
     let output = serving.binary.terminate(PATIENCE);
@@ -819,7 +856,8 @@ fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
         .collect();
     // The internal port logs no request; the runner logs what it could not do without its
     // database, and that it stops.
-    assert_eq!(messages.first(), Some(&"listening"), "{messages:?}");
+    let first = ["billing is off: RevenueCat is not configured", "listening"];
+    assert_eq!(messages[..2], first, "{messages:?}");
     assert_eq!(messages.last(), Some(&"stopped"), "{messages:?}");
     for logged in ["shutting down", "the job runner stops"] {
         assert!(messages.contains(&logged), "{messages:?}");

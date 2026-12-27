@@ -101,6 +101,7 @@ mod frames;
 mod gateway;
 mod market;
 mod metrics;
+mod module_events;
 mod pace;
 pub mod ports;
 mod session;
@@ -120,6 +121,9 @@ pub use events::{
 pub use frames::{AccessToken, ClientFrame, MalformedFrame};
 pub use gateway::{Gateway, Ports};
 pub use metrics::MetricsError;
+pub use module_events::{
+    ENTITLEMENTS_CHANGED, EntitlementsChangedEvent, EntitlementsChangedEventType, NoEventData,
+};
 pub use ports::{
     ConnectDecision, ConnectLimiter, EventFeed, EventHistory, EventId, FeedEvent, NotAnEventId,
     PortError, Quotes, Replay, ReplayStart, StoredEvent, Tick, Trend, UserEvent,

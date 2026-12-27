@@ -20,7 +20,10 @@
 --                  counts a person's, to add the transactions they asked to repeat, of which it
 --                  changes, deletes and reads none; it reads barras.repetitions and barras.accounts,
 --                  makes and deletes none of either, and changes only a repetition's next day and
---                  what a balance's move writes of an account
+--                  what a balance's move writes of an account; of the subscriptions it writes what
+--                  a reading of RevenueCat says, makes no person's id there and changes none, and
+--                  of the notices handled it reads their time alone, to delete the old ones; and
+--                  barras.billing_removals, the ids of accounts deleted, is its alone
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -150,6 +153,28 @@ FROM unnest(ARRAY[
         'category_code, category_id) ON TABLE barras.transaction_drafts TO barras_ingest'
 ]) WITH ORDINALITY AS step (rights, position)
 WHERE to_regclass('barras.transaction_drafts') IS NOT NULL
+ORDER BY position
+\gexec
+
+-- The hourly job reads again at RevenueCat whom it is time to, the purge moves the id of the person it
+-- deletes into `billing_removals`, another job has RevenueCat delete whom that table names, and another
+-- deletes the notices handled long ago (BAR-54 plan R5, R8, R11). None makes an id nor changes one,
+-- nor reads what a notice was: the role loses everything and gets back those rights alone, in one
+-- transaction, so that a run while a job works takes nothing from it. barras_api does nothing with
+-- the ids of accounts deleted, so it loses that table. As above, a run before the migration that
+-- makes the four tables changes nothing.
+SELECT rights
+FROM unnest(ARRAY[
+    'REVOKE ALL ON TABLE barras.billing_customers, barras.subscriptions, '
+        'barras.subscription_events, barras.billing_removals FROM barras_ingest',
+    'REVOKE ALL ON TABLE barras.billing_removals FROM barras_api',
+    'GRANT SELECT, UPDATE (read_at, next_read_at) ON TABLE barras.billing_customers '
+        'TO barras_ingest',
+    'GRANT SELECT, INSERT, DELETE ON TABLE barras.subscriptions TO barras_ingest',
+    'GRANT SELECT (handled_at), DELETE ON TABLE barras.subscription_events TO barras_ingest',
+    'GRANT SELECT, INSERT, DELETE ON TABLE barras.billing_removals TO barras_ingest'
+]) WITH ORDINALITY AS step (rights, position)
+WHERE to_regclass('barras.billing_removals') IS NOT NULL
 ORDER BY position
 \gexec
 

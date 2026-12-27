@@ -8,9 +8,12 @@ use std::num::NonZeroU32;
 use barras_adapter_crypto::{AccessTokenKeys, HmacKey, RelyingParty, RelyingPartyError};
 use barras_adapter_http::ProxyHops;
 use barras_adapter_postgres::DatabaseUrl;
-use barras_adapter_providers::{SmtpUrl, SourceUrl};
+use barras_adapter_providers::{RevenueCatProject, SmtpUrl, SourceUrl};
 use barras_adapter_redis::ValkeyUrl;
-use barras_bootstrap::{AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret};
+use barras_billing::domain::reading::TestPurchases;
+use barras_bootstrap::{
+    AppEnv, ConfigError, Environment, FromEnvValue, LogLevel, Secret, ServiceSecret,
+};
 use barras_identity::domain::email_address::EmailAddress;
 
 const APP_ENV: &str = "APP_ENV";
@@ -36,6 +39,10 @@ const API_PASSKEY_RP_ID: &str = "API_PASSKEY_RP_ID";
 const API_PASSKEY_ORIGINS: &str = "API_PASSKEY_ORIGINS";
 const API_ANDROID_APPS: &str = "API_ANDROID_APPS";
 const API_APPLE_APP_IDS: &str = "API_APPLE_APP_IDS";
+const API_REVENUECAT_PROJECT: &str = "API_REVENUECAT_PROJECT";
+const API_REVENUECAT_SECRET_KEY: &str = "API_REVENUECAT_SECRET_KEY";
+const API_REVENUECAT_WEBHOOK_SECRET: &str = "API_REVENUECAT_WEBHOOK_SECRET";
+const API_REVENUECAT_TEST_PURCHASES: &str = "API_REVENUECAT_TEST_PURCHASES";
 
 /// The SHA-256 of the public key of `.env.example`'s `API_ACCESS_TOKEN_KEYS`: that key is public,
 /// so outside `local` it is refused (BAR-14 spec §3.4). A test keeps the two in step.
@@ -72,7 +79,11 @@ const NOT_THE_HMAC_KEY: &str = "a key of its own, apart from API_HMAC_KEY's";
 /// What a draft key refused for being one of the other two is expected to be.
 const NOT_ANOTHER_KEY: &str = "a key of its own, apart from API_HMAC_KEY's and API_RETENTION_KEY's";
 
-/// Every setting of the binary. Each one is required: a default in code would be a second
+/// What production's test purchases, refused for counting, are expected to be.
+const NOT_IN_PRODUCTION: &str =
+    "ignored in production, where a purchase that costs nothing gives nothing";
+
+/// Every setting of the binary. Each one but `billing` is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since each may hold a
 /// password.
 #[derive(Debug)]
@@ -126,9 +137,29 @@ pub struct ApiConfig {
     pub android_apps: AndroidAppsValue,
     /// The iOS apps that may use the passkeys, which `apple-app-site-association` names.
     pub apple_app_ids: AppleAppIdsValue,
+    /// RevenueCat, which sells Pro; none switches billing off (BAR-54 plan R12).
+    pub billing: Option<BillingConfig>,
+    /// Whether the stores' test purchases give Pro: never in production (BAR-53 spec §3.7).
+    pub test_purchases: TestPurchasesValue,
 }
 
 impl ApiConfig {
+    /// The variables that go together, all of them or none: without them billing is off.
+    pub const BILLING: [&str; 3] = [
+        API_REVENUECAT_PROJECT,
+        API_REVENUECAT_SECRET_KEY,
+        API_REVENUECAT_WEBHOOK_SECRET,
+    ];
+
+    /// The variables an environment may leave out: those of billing, and whether test purchases
+    /// count, which they do not unless it says so.
+    pub const OPTIONAL: [&str; 4] = [
+        API_REVENUECAT_PROJECT,
+        API_REVENUECAT_SECRET_KEY,
+        API_REVENUECAT_WEBHOOK_SECRET,
+        API_REVENUECAT_TEST_PURCHASES,
+    ];
+
     /// Every variable the configuration reads, in the order it reads them.
     pub const VARIABLES: &[&str] = &[
         APP_ENV,
@@ -154,6 +185,10 @@ impl ApiConfig {
         API_PASSKEY_ORIGINS,
         API_ANDROID_APPS,
         API_APPLE_APP_IDS,
+        API_REVENUECAT_PROJECT,
+        API_REVENUECAT_SECRET_KEY,
+        API_REVENUECAT_WEBHOOK_SECRET,
+        API_REVENUECAT_TEST_PURCHASES,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -236,6 +271,8 @@ impl ApiConfig {
             android_apps.as_ref(),
         );
         let apple_app_ids = env.required(API_APPLE_APP_IDS);
+        let billing = billing(&mut env);
+        let test_purchases = test_purchases(&mut env, app_env);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -260,10 +297,43 @@ impl ApiConfig {
                 relying_party: relying_party?,
                 android_apps: android_apps?,
                 apple_app_ids: apple_app_ids?,
+                billing: billing?,
+                test_purchases: test_purchases?,
             })
         })();
         env.finish(config)
     }
+}
+
+/// RevenueCat's settings, or none when none of the three is set, which leaves billing off; `None`
+/// when only some are, each one left out named as missing: half of them would take money and give
+/// nothing.
+fn billing(env: &mut Environment) -> Option<Option<BillingConfig>> {
+    if !env.any_is_set(&ApiConfig::BILLING) {
+        return Some(None);
+    }
+    let project = env.required(API_REVENUECAT_PROJECT);
+    let secret_key = env.required(API_REVENUECAT_SECRET_KEY);
+    let webhook_secret = env.required(API_REVENUECAT_WEBHOOK_SECRET);
+    Some(Some(BillingConfig {
+        project: project?,
+        secret_key: secret_key?,
+        webhook_secret: webhook_secret?,
+    }))
+}
+
+/// Whether test purchases count: not unless the environment says so, and never in production. While
+/// `APP_ENV` is missing or not valid, that variable is named already.
+fn test_purchases(env: &mut Environment, app_env: Option<AppEnv>) -> Option<TestPurchasesValue> {
+    if !env.any_is_set(&[API_REVENUECAT_TEST_PURCHASES]) {
+        return Some(TestPurchasesValue(TestPurchases::Drop));
+    }
+    let value: TestPurchasesValue = env.required(API_REVENUECAT_TEST_PURCHASES)?;
+    if app_env == Some(AppEnv::Production) && value.get() == TestPurchases::Count {
+        env.refuse(API_REVENUECAT_TEST_PURCHASES, NOT_IN_PRODUCTION);
+        return None;
+    }
+    Some(value)
 }
 
 /// `value`, unless it is `.env.example`'s where the binary does not run `local`: that one is
@@ -790,6 +860,57 @@ impl FromEnvValue for SourceUrlValue {
     }
 }
 
+/// What `barras-api` needs of RevenueCat, whole.
+#[derive(Debug)]
+pub struct BillingConfig {
+    pub project: RevenueCatProjectValue,
+    /// Reads what a customer bought, and writes nothing.
+    pub secret_key: Secret<ServiceSecret>,
+    /// Signs RevenueCat's notices.
+    pub webhook_secret: Secret<ServiceSecret>,
+}
+
+/// The project of RevenueCat, read from a variable as the providers adapter's rule accepts it. It is
+/// no secret.
+#[derive(Debug)]
+pub struct RevenueCatProjectValue(RevenueCatProject);
+
+impl RevenueCatProjectValue {
+    pub fn get(&self) -> &RevenueCatProject {
+        &self.0
+    }
+}
+
+impl FromEnvValue for RevenueCatProjectValue {
+    const EXPECTED: &'static str = "the project's id, 1 to 64 letters, digits, _ and -";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        RevenueCatProject::parse(raw).map(Self)
+    }
+}
+
+/// Whether test purchases count, read from a variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TestPurchasesValue(TestPurchases);
+
+impl TestPurchasesValue {
+    pub fn get(self) -> TestPurchases {
+        self.0
+    }
+}
+
+impl FromEnvValue for TestPurchasesValue {
+    const EXPECTED: &'static str = "one of counted, ignored";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        match raw {
+            "counted" => Some(Self(TestPurchases::Count)),
+            "ignored" => Some(Self(TestPurchases::Drop)),
+            _ => None,
+        }
+    }
+}
+
 /// The number of proxies in front of the public port, read from a variable, as the HTTP adapter's
 /// rule accepts it. The rule is the adapter's and the trait the start-up crate's, so a type of the
 /// binary joins the two.
@@ -826,6 +947,8 @@ mod tests {
 
     /// What the tests keep secret; no output may show it.
     const PASSWORD: &str = "hunter2-secret";
+    const REVENUECAT_KEY: &str = "sk_hunter3_of_a_test";
+    const WEBHOOK_SECRET: &str = "whsec_hunter4_of_a_test";
 
     /// A signing certificate's SHA-256 whose every byte is its index, in either case.
     const FINGERPRINT: &str = "00:01:02:03:04:05:06:07:08:09:0a:0b:0c:0d:0e:0f:\
@@ -913,6 +1036,10 @@ mod tests {
             ),
             ("API_ANDROID_APPS", android_app.as_str()),
             ("API_APPLE_APP_IDS", "ABCDE12345.co.barras.app"),
+            ("API_REVENUECAT_PROJECT", "proj1ab2c3d4"),
+            ("API_REVENUECAT_SECRET_KEY", REVENUECAT_KEY),
+            ("API_REVENUECAT_WEBHOOK_SECRET", WEBHOOK_SECRET),
+            ("API_REVENUECAT_TEST_PURCHASES", "ignored"),
         ];
         valid
             .iter()
@@ -983,7 +1110,9 @@ mod tests {
         assert!(shown.contains("hmac_key: [redacted]"), "{shown}");
         assert!(shown.contains("retention_key: [redacted]"), "{shown}");
         assert!(shown.contains("smtp_url: [redacted]"), "{shown}");
-        assert!(!shown.contains(PASSWORD), "{shown}");
+        for secret in [PASSWORD, REVENUECAT_KEY, WEBHOOK_SECRET] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
         assert!(!shown.contains("smtp.example"), "{shown}");
         assert!(!shown.contains("127.0.0.1:5433"), "{shown}");
         assert!(!shown.contains("valkey.example"), "{shown}");
@@ -998,6 +1127,7 @@ mod tests {
 
         let every_variable: Vec<_> = ApiConfig::VARIABLES
             .iter()
+            .filter(|name| !ApiConfig::OPTIONAL.contains(name))
             .map(|&name| (name, ProblemKind::Missing))
             .collect();
         assert_eq!(summary(&error), every_variable);
@@ -1027,8 +1157,99 @@ mod tests {
                 "API_PASSKEY_ORIGINS",
                 "API_ANDROID_APPS",
                 "API_APPLE_APP_IDS",
+                "API_REVENUECAT_PROJECT",
+                "API_REVENUECAT_SECRET_KEY",
+                "API_REVENUECAT_WEBHOOK_SECRET",
+                "API_REVENUECAT_TEST_PURCHASES",
             ]
         );
+    }
+
+    #[test]
+    fn revenuecat_s_three_settings_switch_billing_on() {
+        let config = ApiConfig::from_env(environment(&[])).unwrap();
+
+        assert_eq!(config.test_purchases.get(), TestPurchases::Drop);
+        let billing = config.billing.unwrap();
+        assert_eq!(
+            Some(billing.project.get()),
+            RevenueCatProject::parse("proj1ab2c3d4").as_ref()
+        );
+        assert_eq!(billing.secret_key.expose().as_str(), REVENUECAT_KEY);
+        assert_eq!(billing.webhook_secret.expose().as_str(), WEBHOOK_SECRET);
+    }
+
+    #[test]
+    fn without_any_of_the_three_which_an_empty_one_counts_as_billing_is_off() {
+        let config =
+            ApiConfig::from_env(environment(&ApiConfig::BILLING.map(|name| (name, "")))).unwrap();
+
+        assert!(config.billing.is_none());
+    }
+
+    #[test]
+    fn one_of_the_three_left_out_is_named_as_missing() {
+        for name in ApiConfig::BILLING {
+            let error = ApiConfig::from_env(environment(&[(name, "")])).unwrap_err();
+
+            assert_eq!(summary(&error), [(name, ProblemKind::Missing)]);
+            assert!(!error.to_string().contains("hunter"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_project_that_is_no_segment_of_a_path_is_refused() {
+        let changed = [("API_REVENUECAT_PROJECT", "proj/../other")];
+        let error = ApiConfig::from_env(environment(&changed)).unwrap_err();
+
+        let named = [("API_REVENUECAT_PROJECT", ProblemKind::Invalid)];
+        assert_eq!(summary(&error), named);
+    }
+
+    #[test]
+    fn a_secret_of_revenuecat_with_white_space_around_it_or_too_short_is_refused_by_its_name() {
+        for name in ["API_REVENUECAT_SECRET_KEY", "API_REVENUECAT_WEBHOOK_SECRET"] {
+            for value in [
+                " sk_hunter5_of_a_test",
+                "sk_hunter5_of_a_test\n",
+                "sk_hunter5_shor",
+            ] {
+                let error = ApiConfig::from_env(environment(&[(name, value)])).unwrap_err();
+
+                assert_eq!(summary(&error), [(name, ProblemKind::Invalid)]);
+                assert!(!error.to_string().contains("hunter"), "{error}");
+            }
+            let shortest = environment(&[(name, "sk_hunter5_short")]);
+            assert!(ApiConfig::from_env(shortest).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_purchases_are_ignored_unless_the_configuration_says_otherwise() {
+        let name = "API_REVENUECAT_TEST_PURCHASES";
+        for app_env in ["local", "staging", "production"] {
+            let env = environment(&[("APP_ENV", app_env), (name, "")]);
+
+            let config = ApiConfig::from_env(env).unwrap();
+
+            assert_eq!(config.test_purchases.get(), TestPurchases::Drop);
+        }
+    }
+
+    #[test]
+    fn test_purchases_count_anywhere_but_in_production() {
+        let name = "API_REVENUECAT_TEST_PURCHASES";
+        let read = |app_env, value| {
+            ApiConfig::from_env(environment(&[("APP_ENV", app_env), (name, value)]))
+        };
+
+        let staging = read("staging", "counted").unwrap();
+        assert_eq!(staging.test_purchases.get(), TestPurchases::Count);
+        assert!(read("production", "ignored").is_ok());
+        for (app_env, value) in [("production", "counted"), ("staging", "true")] {
+            let error = read(app_env, value).unwrap_err();
+            assert_eq!(summary(&error), [(name, ProblemKind::Invalid)]);
+        }
     }
 
     #[test]

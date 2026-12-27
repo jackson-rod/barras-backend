@@ -57,6 +57,8 @@ services:
       API_DATABASE_POOL_SIZE: "10"
       # Caddy, which alone reaches the port.
       API_PROXY_HOPS: "1"
+      # Staging sells through the stores' test accounts (BAR-53 spec §3.7).
+      API_REVENUECAT_TEST_PURCHASES: counted
       API_APPLE_KEYS_URL: https://appleid.apple.com/auth/keys
       API_GOOGLE_KEYS_URL: https://www.googleapis.com/oauth2/v3/certs
       # Staging's passkeys are bound to the API's own host (BAR-95 plan Q3): changing it makes every
@@ -85,6 +87,7 @@ services:
       INGEST_EL_ESPECTADOR_URL: https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/
       INGEST_OECD_URL: https://sdmx.oecd.org/public/rest/data
       INGEST_BANK_RATES_URL: https://www.datos.gov.co/resource/axk9-g2nh.json
+      INGEST_REVENUECAT_TEST_PURCHASES: counted
       INGEST_EXPO_PUSH_URL: https://exp.host/--/api/v2/push/send
     networks: [data, egress]
     mem_limit: 512m

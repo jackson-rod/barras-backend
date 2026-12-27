@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.subscription_events (notice_id, kind, handled_at)\n             VALUES ($1, $2, $3)\n             ON CONFLICT (notice_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "149bef2a1fc7484ae035931f5acd548820b04182bc5e98302c51fa817e1fc680"
+}

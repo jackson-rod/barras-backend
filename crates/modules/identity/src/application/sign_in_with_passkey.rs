@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use barras_kernel::Clock;
 
+use crate::application::services::plan_or_lite::plan_or_lite;
 use crate::domain::ceremony::{CeremonyId, CeremonyKind};
 use crate::domain::device_name::DeviceName;
 use crate::domain::errors::IdentityError;
@@ -11,7 +12,7 @@ use crate::domain::passkey::SignInAnswer;
 use crate::domain::session::NewSession;
 use crate::domain::sign_in::SignedIn;
 use crate::ports::{
-    AccessTokenIssuer, CeremonyStore, Digester, PasskeyCheck, PasskeyStore, PasskeyVerifier,
+    AccessTokenIssuer, CeremonyStore, Digester, PasskeyCheck, PasskeyStore, PasskeyVerifier, Plans,
     SecretSource, SecurityEvent, SecurityEvents,
 };
 
@@ -36,6 +37,7 @@ pub struct SignInWithPasskey {
     pub ceremonies: Arc<dyn CeremonyStore>,
     pub passkeys: Arc<dyn PasskeyStore>,
     pub verifier: Arc<dyn PasskeyVerifier>,
+    pub plans: Arc<dyn Plans>,
     pub issuer: Arc<dyn AccessTokenIssuer>,
     pub events: Arc<dyn SecurityEvents>,
     pub clock: Arc<dyn Clock>,
@@ -80,7 +82,8 @@ impl SignInWithPasskey {
             .passkeys
             .sign_in(&passkey, changed.as_ref(), session, now)
             .await?;
-        let user = signed.account.me();
+        let entitlements = plan_or_lite(&*self.plans, signed.account.id).await;
+        let user = signed.account.me(entitlements, now);
         let access_token = self.issuer.issue(
             user.id,
             signed.session,
@@ -100,7 +103,7 @@ impl SignInWithPasskey {
 
 #[cfg(test)]
 mod tests {
-    use barras_kernel::{AppError, UserId};
+    use barras_kernel::{AppError, Entitlements, Plan, UserId};
     use time::Duration;
 
     use super::*;
@@ -360,5 +363,47 @@ mod tests {
 
             assert_eq!(code_of(&fakes, input(&ceremony_id, 7, ana)).await, code);
         }
+    }
+
+    #[tokio::test]
+    async fn the_account_and_its_token_are_on_the_persons_plan() {
+        let fakes = Fakes::default();
+        let user = holder(&fakes, "ana@example.com").await;
+        let ceremony_id = started(&fakes).await;
+        let pro = Entitlements::new(Plan::Pro, None);
+        fakes.plans.put(user, pro);
+
+        let signed = fakes
+            .sign_in_with_passkey()
+            .execute(input(&ceremony_id, 7, user))
+            .await
+            .unwrap();
+
+        assert_eq!(signed.user.entitlements, pro);
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 0);
+    }
+
+    // What it presented is spent by then, so a refusal could sign the person out.
+    #[tokio::test]
+    async fn a_plan_that_cannot_be_read_goes_on_with_lite_and_is_reported() {
+        let fakes = Fakes::default();
+        let user = holder(&fakes, "ana@example.com").await;
+        let ceremony_id = started(&fakes).await;
+        fakes.plans.put(user, Entitlements::new(Plan::Pro, None));
+        fakes.plans.outage.set(true);
+
+        let signed = fakes
+            .sign_in_with_passkey()
+            .execute(input(&ceremony_id, 7, user))
+            .await
+            .unwrap();
+
+        assert_eq!(signed.user.entitlements, Entitlements::lite());
+        assert!(FakeIssuer::issued_for(&signed.access_token, &signed.user));
+        assert_eq!(fakes.plans.unread(), 1);
+        fakes.plans.outage.set(false);
+        let refreshed = fakes.refresh_session().execute(signed.refresh_token).await;
+        assert_eq!(refreshed.unwrap().user.entitlements.plan(), Plan::Pro);
     }
 }

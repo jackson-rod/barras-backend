@@ -55,7 +55,7 @@ Out of scope:
    - It reads every person the notice names. A transfer names two, the one who loses Pro included.
    - It answers 200 once that is stored, for a notice already handled, and for one about nobody we know. If the reading fails it answers 503, so that RevenueCat tries again.
 2. **The app, after a purchase or a restore.** `POST /subscription/sync` reads at once and answers the subscription, so nobody waits for a notice. At most 20 an hour for each person.
-3. **An hourly job in `barras-ingest`,** `renew_subscriptions`, for those whose end has passed and has not been read since. It finds the renewals whose notice was lost.
+3. **An hourly job in `barras-ingest`,** `renew_subscriptions`, for those whose end has passed, those with a failed payment every 12 hours, and those whose subscription has no end every week. It finds the changes whose notice was lost.
 
 A reading that started earlier never overwrites a later one.
 
@@ -82,7 +82,7 @@ The webhook is no route of the app, so it stays out of `openapi.json` and enters
 ### 3.8 Deleting the account
 
 - Deleting a Barras account does not cancel the store's subscription, and the server cannot cancel an Apple one. The app says so before it deletes, and links to where the store cancels it. `GET /subscription` gives that link.
-- The purge also deletes the person's record at RevenueCat. If RevenueCat does not answer, the random id is kept, with nothing that says whose it was, until it does.
+- The person's record at RevenueCat is deleted too. The purge leaves the random id, with nothing that says whose it was, and a daily job of `barras-ingest`, `remove_billing_customers`, deletes the record there and then the id.
 
 ### 3.9 The full history
 
@@ -176,7 +176,7 @@ Every route is under `/api/v1` and signed in, the webhook aside.
 
 ### 3.18 Data
 
-- `billing`: `billing_customers` (the person, the random id), `subscriptions` (what the last reading said, and when it started) and `subscription_events` (the id and the type of each notice, kept 90 days, never its body).
+- `billing`: `billing_customers` (the person, the random id), `subscriptions` (what the last reading said, and when it started) and `subscription_events` (the id and the type of each notice, kept 90 days, never its body) and `billing_removals` (the random ids of accounts deleted, until RevenueCat has deleted them).
 - `markets`: `watchlists`, `watchlist_items` and `price_alerts`.
 - `assistant`: `assistant_permissions`, `assistant_conversations`, `assistant_messages` and `assistant_usage`, the questions and tokens of each person's day, which a deleted conversation does not give back.
 - Each with a person goes with them when the account is deleted, and joins the list of `int_cascade`. `barras-ingest` gets on each only the rights its jobs need, in `roles.sql`, and none on what was said to the chatbot, but to delete the old.
@@ -186,13 +186,13 @@ Every route is under `/api/v1` and signed in, the webhook aside.
 - New modules `billing` and `assistant`; `markets` grows with lists, alerts and the trend history.
 - `identity` gets the plan through a port, and `barras-api` joins the two.
 - `providers` gets the RevenueCat reader and the model's adapter, which reads an answer as it is written. BAR-58 decides whether through the provider's own Rust library, which is in beta, or over HTTP.
-- `http` gets the routes and the webhook's door, `realtime` the events, and `barras-ingest` the jobs `renew_subscriptions`, `check_price_alerts` and `prune_conversations`.
+- `http` gets the routes and the webhook's door, `realtime` the events, and `barras-ingest` the jobs `renew_subscriptions`, `remove_billing_customers`, `prune_billing_notices`, `check_price_alerts` and `prune_conversations`.
 
 ## 5. Configuration
 
 - `barras-api`: RevenueCat's project, its secret key and the webhook's signing secret; whether test purchases count; the model, its key and the month's limit in dollars.
-- `barras-ingest`: RevenueCat's project and key; Expo's.
-- Without them the app starts: billing and the chatbot answer that they are unavailable, and whoever is on Lite notices nothing.
+- `barras-ingest`: RevenueCat's project and key; whether test purchases count, as `barras-api` has it, since the hourly job reads the same purchases; Expo's.
+- Without them the app starts: billing and the chatbot answer that they are unavailable, though `GET /subscription` still answers what is stored, and whoever is on Lite notices nothing.
 
 ## 6. Tests
 

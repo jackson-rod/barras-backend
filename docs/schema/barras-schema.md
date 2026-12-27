@@ -113,17 +113,23 @@ The push token of each session, at most one: the session, which takes it along w
 
 ## billing
 
-### plans
+The [BAR-53 spec](../specs/BAR-53-pro.md) §3.18 settles these tables, and the [BAR-54 plan](../plans/BAR-54-pro-subscription.md) their columns. The plans, Lite and Pro, have no table: they live in code ([ADR-0060](../adr/0060-pro-follows-the-account-whatever-sold-it.md)).
 
-The plans, Lite and Pro. Columns are defined in this module's spec.
+### billing_customers
+
+The random id by which RevenueCat knows a person, a UUID version 4 made for that alone and unique, which is treated as a credential: the person, one row each; the id; when it was made; when the last reading kept started, null while nobody has read them; and when the hourly job reads them again, null when nothing asks for it, which a partial index serves.
 
 ### subscriptions
 
-Each user's subscription state. Columns are defined in this module's spec.
+What the last reading said of each subscription of a person, as RevenueCat said it: the customer, whose row takes them along when it is deleted; RevenueCat's id of the subscription, unique within the person; whether it gives access; its end, null for one paused with no date to go on or without an end, which whether it gives access tells apart; whether it renews; its state, its store and its environment, as codes; and the link to manage it. A reading replaces them all. The code decides the plan on each read.
 
 ### subscription_events
 
-Store events, handled idempotently. Columns are defined in this module's spec.
+The notices of RevenueCat handled, so that one repeated is known: its id, its type and when it was handled. Never its body, nor whom it named. A job deletes those older than 90 days.
+
+### billing_removals
+
+The random ids still to delete at RevenueCat, of people who deleted their account: the id alone, which the purge leaves in the transaction that deletes the person. It has no reference to a person on purpose, and no time either, since the time of an account's deletion is kept and would say whose the id was. A job deletes the row once RevenueCat no longer knows the customer.
 
 ## capital
 

@@ -1,0 +1,7 @@
+{
+  "object": "error",
+  "type": "authorization_error",
+  "message": "Made up.",
+  "retryable": false,
+  "doc_url": "https://errors.rev.cat/authorization-error"
+}

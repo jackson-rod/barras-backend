@@ -12,8 +12,8 @@ use barras_adapter_http::testing::{TestClient, TestRequest, TestResponse};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
 use barras_adapter_redis::{Valkey, ValkeyUrl};
 use barras_api::{
-    BudgetsPorts, CapitalPorts, Dependencies, GoalsPorts, IdentityCrypto, IdentityPorts,
-    MarketsPorts, NewsPorts, SettingsPorts, build_app,
+    BillingPorts, BudgetsPorts, CapitalPorts, Dependencies, GoalsPorts, IdentityCrypto,
+    IdentityPorts, MarketsPorts, NewsPorts, SettingsPorts, build_app,
 };
 use barras_identity::domain::email_address::EmailAddress;
 use barras_identity::domain::provider::Provider;
@@ -39,6 +39,9 @@ pub struct App {
     /// The app's database, for what no route writes.
     #[allow(dead_code)] // each test file compiles its own copy, and not every one reads it
     pub postgres: PostgresContainer,
+    /// The whole app, for a test that serves it on a real socket; `client` reaches the same one.
+    #[allow(dead_code)] // each test file compiles its own copy, and not every one reads it
+    pub served: barras_api::App,
     _valkey: ValkeyContainer,
 }
 
@@ -58,6 +61,15 @@ impl App {
 
     /// The app on `postgres`, with every migration applied, at the time `now`.
     pub async fn start_on(postgres: PostgresContainer, now: OffsetDateTime) -> Self {
+        Self::start_with(postgres, now, |billing, _| billing).await
+    }
+
+    /// The same, with the billing that `switch` makes of the one that is off.
+    pub async fn start_with(
+        postgres: PostgresContainer,
+        now: OffsetDateTime,
+        switch: impl FnOnce(BillingPorts, &Valkey) -> BillingPorts,
+    ) -> Self {
         let valkey = ValkeyContainer::start().await;
         let url = DatabaseUrl::parse(postgres.url()).unwrap();
         migrate(&url).await.unwrap();
@@ -81,12 +93,15 @@ impl App {
         };
         let mailer = Arc::new(FakeMailer::default());
         let clock = Arc::new(FixedClock::new(now));
+        let billing = BillingPorts::wire(&pools, Arc::clone(&clock) as _);
+        let billing = switch(billing, &valkey_client);
         let identity = IdentityPorts::wire(
             &pools,
             &valkey_client,
             crypto,
             Arc::clone(&mailer) as _,
             Arc::new(FakeSecurityEvents::default()),
+            &billing,
             Arc::clone(&clock) as _,
         )
         .unwrap();
@@ -113,6 +128,7 @@ impl App {
             verifier: tokens,
             identity,
             capital,
+            billing,
             budgets,
             goals,
             settings,
@@ -120,8 +136,10 @@ impl App {
             valkey: Some(valkey_client),
             ..Dependencies::offline().unwrap()
         };
+        let served = build_app(dependencies).unwrap();
         Self {
-            client: TestClient::new(build_app(dependencies).unwrap().http()),
+            client: TestClient::new(served.http()),
+            served,
             mailer,
             now,
             postgres,
@@ -131,6 +149,12 @@ impl App {
 
     /// Signs `email` up with a code sent to it: the access token it answers.
     pub async fn sign_in(&self, email: &str) -> String {
+        let session = self.sign_in_whole(email).await;
+        session["accessToken"].as_str().unwrap().to_owned()
+    }
+
+    /// The same, answering all that the sign-in does, its refresh token included.
+    pub async fn sign_in_whole(&self, email: &str) -> Value {
         let body = json!({ "email": email, "consentVersion": DRAFT_1 });
         let requested = self
             .client
@@ -145,10 +169,7 @@ impl App {
             .send(TestRequest::new("POST", "/api/v1/auth/email/verify").json(&body))
             .await;
         assert_eq!(signed_in.status, 200, "{}", signed_in.json());
-        signed_in.json()["data"]["accessToken"]
-            .as_str()
-            .unwrap()
-            .to_owned()
+        signed_in.json()["data"].take()
     }
 
     pub async fn send(

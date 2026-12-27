@@ -162,6 +162,7 @@ use workspace_hack as _;
 mod app;
 mod association;
 mod auth;
+mod billing;
 mod budgets;
 mod capital;
 mod envelope;
@@ -193,6 +194,7 @@ mod timestamp;
 pub use app::{BuildError, HttpApp, HttpAppBuilder, ServiceInfo};
 pub use association::AssociationFiles;
 pub use auth::SignedIn;
+pub use billing::{BillingUseCases, SubscriptionNotices, billing_routes};
 pub use budgets::{BudgetsUseCases, budgets_routes};
 pub use capital::{
     CapitalUseCases, DraftUseCases, RepetitionUseCases, TransactionUseCases, TransferUseCases,

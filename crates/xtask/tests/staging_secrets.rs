@@ -20,7 +20,13 @@ co.barras.app
 TEAMID1234.co.barras.app
 co.barras.app@00:11
 expo-token
+proj1ab2c3d4
+sk_revenuecat_that_reads
+sk_revenuecat_that_writes
+whsec_revenuecat
 ";
+/// Lines of `ANSWERS` that may be left empty, RevenueCat's: the last four.
+const OPTIONAL: usize = 4;
 const FILES: [&str; 4] = ["api.env", "ingest.env", "migrate.env", "roles.env"];
 
 fn workspace(file: &str) -> PathBuf {
@@ -30,6 +36,10 @@ fn workspace(file: &str) -> PathBuf {
 }
 
 fn run(etc: &TempDir) -> Option<i32> {
+    run_answering(etc, ANSWERS)
+}
+
+fn run_answering(etc: &TempDir, answers: &str) -> Option<i32> {
     let mut child = Command::new(workspace("infra/staging/secrets.sh"))
         .env("BARRAS_ETC", etc.path())
         .stdin(Stdio::piped())
@@ -38,7 +48,7 @@ fn run(etc: &TempDir) -> Option<i32> {
         .spawn()
         .unwrap();
     // A run that refuses to start asks nothing, and may have closed its input already.
-    let _ = child.stdin.take().unwrap().write_all(ANSWERS.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(answers.as_bytes());
     child.wait().unwrap().code()
 }
 
@@ -78,6 +88,25 @@ fn every_variable_of_the_example_is_drawn_asked_or_set_by_the_compose_file() {
 }
 
 #[test]
+fn staging_goes_without_revenuecat_whose_answers_may_all_be_empty() {
+    let etc = tempfile::tempdir().unwrap();
+    let typed: Vec<&str> = ANSWERS.lines().collect();
+    let required = &typed[..typed.len() - OPTIONAL];
+    let answers = format!("{}\n{}", required.join("\n"), "\n".repeat(OPTIONAL));
+
+    assert_eq!(run_answering(&etc, &answers), Some(0));
+
+    let api = read(&etc, "api.env");
+    for name in ["PROJECT", "SECRET_KEY", "WEBHOOK_SECRET"] {
+        assert_eq!(api[&format!("API_REVENUECAT_{name}")], "", "{name}");
+    }
+    let ingest = read(&etc, "ingest.env");
+    for name in ["PROJECT", "SECRET_KEY"] {
+        assert_eq!(ingest[&format!("INGEST_REVENUECAT_{name}")], "", "{name}");
+    }
+}
+
+#[test]
 fn each_file_is_the_owners_alone_and_holds_the_values_as_typed() {
     let etc = tempfile::tempdir().unwrap();
     assert_eq!(run(&etc), Some(0));
@@ -89,6 +118,18 @@ fn each_file_is_the_owners_alone_and_holds_the_values_as_typed() {
     let smtp = "smtp://user:p%40ss$1#2@smtp.example.test:587";
     assert_eq!(api["API_SMTP_URL"], smtp);
     assert_eq!(ingest["INGEST_SMTP_URL"], smtp);
+}
+
+// The key that writes stays out of the binary that answers the public port.
+#[test]
+fn each_binary_has_its_own_key_of_revenuecat() {
+    let etc = tempfile::tempdir().unwrap();
+    assert_eq!(run(&etc), Some(0));
+    let (api, ingest) = (read(&etc, "api.env"), read(&etc, "ingest.env"));
+    assert_eq!(api["API_REVENUECAT_SECRET_KEY"], "sk_revenuecat_that_reads");
+    let writes = "sk_revenuecat_that_writes";
+    assert_eq!(ingest["INGEST_REVENUECAT_SECRET_KEY"], writes);
+    assert_eq!(api["API_REVENUECAT_WEBHOOK_SECRET"], "whsec_revenuecat");
 }
 
 #[test]

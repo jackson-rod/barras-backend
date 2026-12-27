@@ -54,6 +54,36 @@ impl<T: FromEnvValue> FromEnvValue for Secret<T> {
     }
 }
 
+/// A secret another service made for us, such as the key of its API, kept as it was given. White
+/// space around it or a handful of characters is a copy gone wrong, which would otherwise be found
+/// only when the service refuses it.
+///
+/// It has no `Debug`, so that it is read as a [`Secret`] alone.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ServiceSecret(String);
+
+/// Shorter than any secret a service gives.
+const SHORTEST: usize = 16;
+
+impl ServiceSecret {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl FromEnvValue for ServiceSecret {
+    const EXPECTED: &'static str = "16 characters or more, with no white space around them";
+
+    fn from_env_value(raw: &str) -> Option<Self> {
+        let is_whole = raw.trim() == raw && raw.chars().count() >= SHORTEST;
+        is_whole.then(|| Self(raw.to_owned()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::marker::PhantomData;
@@ -183,6 +213,27 @@ mod tests {
         );
         let debug = format!("{error:?}");
         assert!(!debug.contains("hunter2"), "{debug}");
+    }
+
+    #[test]
+    fn a_service_s_secret_is_16_characters_or_more_with_no_white_space_around_them() {
+        for whole in ["sixteen-letters.", "with a space in the middle"] {
+            let read = ServiceSecret::from_env_value(whole).unwrap();
+            assert_eq!(read.as_str(), whole);
+            assert_eq!(read.into_string(), whole);
+        }
+        for broken in [
+            "fifteen-letters",
+            " sixteen-letters.",
+            "sixteen-letters.\n",
+            "\tsixteen-letters.",
+            "                ",
+        ] {
+            assert!(
+                ServiceSecret::from_env_value(broken).is_none(),
+                "{broken:?}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -228,6 +228,17 @@ impl PurgeStore for DeletionRepository {
         .execute(&mut *transaction)
         .await
         .map_err(database)?;
+        // RevenueCat is asked to forget them later, by a job that this row alone tells whom: here,
+        // so that no account goes without it, and with nothing that says whose it was. Nor when: the
+        // time would meet `completed_at` of the deletion, which names the person (BAR-54 plan R11).
+        sqlx::query!(
+            "INSERT INTO barras.billing_removals (customer_id)
+             SELECT customer_id FROM barras.billing_customers WHERE user_id = $1",
+            user.as_uuid(),
+        )
+        .execute(&mut *transaction)
+        .await
+        .map_err(database)?;
         // Every foreign key into the person's rows cascades (`int_cascade`), so this one
         // statement deletes them all.
         sqlx::query!("DELETE FROM barras.users WHERE id = $1", user.as_uuid())

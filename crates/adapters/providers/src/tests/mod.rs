@@ -12,6 +12,7 @@ mod expo_push;
 mod key_sets;
 mod oecd;
 mod post;
+mod revenuecat;
 mod sample;
 mod smtp;
 mod stream;

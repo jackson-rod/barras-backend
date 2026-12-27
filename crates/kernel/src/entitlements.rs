@@ -93,6 +93,14 @@ impl Entitlements {
         self.expires_at
     }
 
+    /// The plan as it stands at `now`: one that has ended is `Lite`, with no end.
+    pub fn in_force(self, now: OffsetDateTime) -> Self {
+        match self.effective_plan(now) {
+            Plan::Lite => Self::lite(),
+            Plan::Pro => self,
+        }
+    }
+
     pub fn effective_plan(&self, now: OffsetDateTime) -> Plan {
         match self.expires_at {
             Some(expires_at) if now >= expires_at => Plan::Lite,
@@ -222,5 +230,15 @@ mod tests {
         let lite = Entitlements::lite();
         assert_eq!(lite.plan(), Plan::Lite);
         assert_eq!(lite.expires_at(), None);
+    }
+
+    #[test]
+    fn a_plan_in_force_keeps_its_end_and_one_that_ended_is_lite() {
+        let pro = Entitlements::new(Plan::Pro, Some(expiry()));
+
+        assert_eq!(pro.in_force(expiry() - Duration::nanoseconds(1)), pro);
+        assert_eq!(pro.in_force(expiry()), Entitlements::lite());
+        let endless = Entitlements::new(Plan::Pro, None);
+        assert_eq!(endless.in_force(expiry()), endless);
     }
 }

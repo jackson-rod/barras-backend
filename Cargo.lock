@@ -356,6 +356,7 @@ dependencies = [
 name = "barras-adapter-crypto"
 version = "0.1.0"
 dependencies = [
+ "barras-billing",
  "barras-capital",
  "barras-identity",
  "barras-kernel",
@@ -376,6 +377,7 @@ name = "barras-adapter-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "barras-billing",
  "barras-budgets",
  "barras-capital",
  "barras-goals",
@@ -431,6 +433,7 @@ name = "barras-adapter-postgres"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "barras-billing",
  "barras-budgets",
  "barras-capital",
  "barras-goals",
@@ -459,6 +462,7 @@ name = "barras-adapter-providers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "barras-billing",
  "barras-indicators",
  "barras-kernel",
  "barras-news",
@@ -515,6 +519,7 @@ name = "barras-adapter-redis"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "barras-billing",
  "barras-capital",
  "barras-identity",
  "barras-kernel",
@@ -540,6 +545,7 @@ dependencies = [
  "barras-adapter-providers",
  "barras-adapter-realtime",
  "barras-adapter-redis",
+ "barras-billing",
  "barras-bootstrap",
  "barras-budgets",
  "barras-capital",
@@ -560,6 +566,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "workspace-hack",
+]
+
+[[package]]
+name = "barras-billing"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "barras-kernel",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -649,6 +668,7 @@ dependencies = [
  "barras-adapter-postgres",
  "barras-adapter-providers",
  "barras-adapter-redis",
+ "barras-billing",
  "barras-bootstrap",
  "barras-capital",
  "barras-identity",

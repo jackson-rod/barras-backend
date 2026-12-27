@@ -23,6 +23,8 @@ barras-adapter-redis.workspace = true
 barras-bootstrap.workspace = true
 # The budgets' use cases and ports, which the composition root wires, what was spent and the own
 # categories bridged to capital's (BAR-45 plan R2, R6).
+# Billing's use cases, on their ports.
+barras-billing.workspace = true
 barras-budgets.workspace = true
 # The accounts' use cases and ports, which the composition root wires (BAR-23 plan S9).
 barras-capital.workspace = true
@@ -70,6 +72,8 @@ barras-adapter-redis = { workspace = true, features = ["testing"] }
 # code it was sent; the feature is on only here, as above.
 barras-identity = { workspace = true, features = ["testing"] }
 # The fake stores of capital, on which the bridges of budgets' ports are tested; the feature is on
+# The store and the subscriptions that the plan's bridge is tested on.
+barras-billing = { workspace = true, features = ["testing"] }
 # only here, as above.
 barras-capital = { workspace = true, features = ["testing"] }
 # The fake store of the rates, on which the bridge of them is tested; the feature is on only here,

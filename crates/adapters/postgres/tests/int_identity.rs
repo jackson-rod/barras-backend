@@ -4051,6 +4051,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
         digester: fakes.digester.clone(),
         challenges: fakes.challenges.clone(),
         accounts: accounts.clone(),
+        plans: fakes.plans.clone(),
         issuer: fakes.issuer.clone(),
         clock: fakes.clock.clone(),
     }
@@ -4069,6 +4070,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
         secrets: fakes.secrets.clone(),
         digester: fakes.digester.clone(),
         sessions: sessions.clone(),
+        plans: fakes.plans.clone(),
         issuer: fakes.issuer.clone(),
         events: fakes.events.clone(),
         clock: fakes.clock.clone(),
@@ -4081,6 +4083,8 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
     identity.publish_draft_2().await;
     let get_me = GetMe {
         accounts: accounts.clone(),
+        plans: fakes.plans.clone(),
+        clock: fakes.clock.clone(),
     };
     assert!(
         !get_me
@@ -4092,6 +4096,7 @@ async fn the_use_cases_sign_up_refresh_accept_and_sign_out_over_postgres() {
     let accepted = AcceptConsent {
         catalog: catalog.clone(),
         accounts: accounts.clone(),
+        plans: fakes.plans.clone(),
         clock: fakes.clock.clone(),
     }
     .execute(AcceptConsentInput {
