@@ -147,6 +147,33 @@ async fn reads_the_hours_the_one_still_open_included() {
 }
 
 #[tokio::test]
+async fn the_first_hours_of_a_pair_are_read_with_those_that_had_no_trade() {
+    let source = recorded("read_first_hours").await;
+    let last = datetime!(2011-08-18 15:00 UTC);
+
+    let bars = provider_at(&source.url(), &Registry::new())
+        .bars("btcusd", BitstampStep::Hour, last, 5)
+        .await
+        .unwrap();
+
+    let hour = |back: i64, volume| {
+        let price = "10.90";
+        bar(
+            last - time::Duration::hours(back),
+            [price, price, price, price, volume],
+        )
+    };
+    let none = "0.00000000";
+    let expected = vec![
+        hour(3, "0.48990826"),
+        hour(2, none),
+        hour(1, none),
+        hour(0, none),
+    ];
+    assert_eq!(bars, found(expected));
+}
+
+#[tokio::test]
 async fn a_page_before_the_pair_s_listing_has_no_bars() {
     let source = recorded("read_before_listing").await;
 
