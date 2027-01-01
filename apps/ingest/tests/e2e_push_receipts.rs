@@ -112,7 +112,7 @@ async fn an_access_token_refused_fails_the_run_by_its_code_and_forgets_nothing()
     let (run, lines) = run(&pools, "receipts_refused.json").await;
 
     let error = run.unwrap_err();
-    assert_eq!(error.code(), "PUSH_UNAVAILABLE");
+    assert_eq!(error.code(), "PUSH_REFUSED");
     assert_says_nobody(&lines);
     assert_eq!(
         database.psql("SELECT count(*) FROM barras.push_tickets"),

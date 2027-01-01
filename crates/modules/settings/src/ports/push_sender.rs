@@ -9,7 +9,7 @@ use crate::domain::notification::Notification;
 use crate::domain::push_token::PushToken;
 
 /// The push service. A failure is `PushUnavailable`: the service could not be reached, or refused
-/// the request whole, before it took any. A message it refused alone is a `Delivery`, not a
+/// the request whole, before it took any; or `PushRefused`, when it refused our credentials. A message it refused alone is a `Delivery`, not a
 /// failure. So is a message it gave no answer for once it had taken an earlier request, refused
 /// `Unanswered`: a failure would invite a retry that sends the messages taken twice (BAR-31 plan
 /// S3).

@@ -247,6 +247,20 @@ async fn a_later_request_that_fails_leaves_its_messages_and_those_after_it_unans
 }
 
 #[tokio::test]
+async fn an_access_token_that_may_not_send_is_a_refusal_of_ours_and_no_outage() {
+    let source = recorded("token_forbidden").await;
+    let registry = Registry::new();
+
+    let error = sender_of(&source, &registry)
+        .send(&messages(1, 1))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), SettingsError::PUSH_REFUSED);
+    assert_eq!(attempts(&registry, "expo_push"), ["rejected 1"]);
+}
+
+#[tokio::test]
 async fn no_message_sends_no_request() {
     let registry = Registry::new();
     let sender = sender_at(
@@ -323,7 +337,7 @@ async fn an_access_token_refused_reads_no_receipt() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.code(), SettingsError::PUSH_UNAVAILABLE);
+    assert_eq!(error.code(), SettingsError::PUSH_REFUSED);
     assert_eq!(provider_code(&error), "PROVIDER_REJECTED");
     assert_eq!(attempts(&registry, "expo_push"), ["rejected 1"]);
 }

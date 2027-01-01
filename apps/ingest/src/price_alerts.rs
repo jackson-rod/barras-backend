@@ -26,6 +26,7 @@ use barras_markets::domain::reached_alert::{AlertNotice, NoticeText, ReachedAler
 use barras_markets::ports::{AlertNotices, NoticesSent, TrackerPlans};
 use barras_settings::application::{SendNotification, SendNotificationInput};
 use barras_settings::domain::delivery::SendOutcome;
+use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::notification::{Notification, NotificationTexts};
 use barras_settings::domain::notification_kind::NotificationKind;
 use barras_settings::ports::PushSender;
@@ -45,7 +46,7 @@ const AFTER_THE_MINUTE: time::Duration = time::Duration::seconds(20);
 const LAST_BATCH_AFTER: Duration = Duration::from_secs(40);
 
 /// Enough for a batch begun last to be told whole while the push service answers each send as late as
-/// its client waits for it: 13 rounds of some 7 seconds. What a run cut short had marked and not sent
+/// its client waits for it: 13 rounds of 7 seconds at most, and some 20 for the database. What a run cut short had marked and not sent
 /// is lost.
 const DEADLINE: Duration = Duration::from_secs(150);
 
@@ -59,6 +60,7 @@ pub const PUSH_CLIENT: ClientSettings = ClientSettings {
     request_timeout: Duration::from_secs(3),
     max_body_bytes: 1024 * 1024,
     attempts: 2,
+    longest_retry_after: Duration::from_secs(1),
 };
 
 /// Fires the alerts reached, and tells their people. It tries a slot once: the next minute's run reads
@@ -142,9 +144,10 @@ impl Job for CheckAlerts {
         for (code, count) in report.failed {
             tracing::warn!(code, count, "notices of price alerts were not sent");
         }
-        match report.failure {
-            Some(error) => Err(JobError::with_source(PRICE_ALERTS_FAILED, error)),
-            None => Ok(()),
+        match (report.failure, report.put_back) {
+            (Some(error), _) => Err(JobError::with_source(PRICE_ALERTS_FAILED, error)),
+            (None, Some(_)) => Err(JobError::new(SettingsError::PUSH_REFUSED)),
+            (None, None) => Ok(()),
         }
     }
 }
@@ -189,6 +192,7 @@ impl PushedNotices {
             Ok(outcome) => Told::of(outcome),
             Err(error) => Told {
                 failed: vec![error.code()],
+                credentials_refused: matches!(error, SettingsError::PushRefused(_)),
                 ..Told::default()
             },
         }
@@ -200,6 +204,8 @@ impl PushedNotices {
 struct Told {
     sent: bool,
     failed: Vec<&'static str>,
+    /// Whether Expo refused our credentials, and so the whole of it.
+    credentials_refused: bool,
     /// The messages taken whose receipt will not be read.
     without_receipt: usize,
 }
@@ -217,6 +223,7 @@ impl Told {
                 sent: taken > 0,
                 failed: refused.iter().map(|refusal| refusal.code()).collect(),
                 without_receipt: tickets_left,
+                credentials_refused: false,
             },
         }
     }
@@ -236,6 +243,7 @@ impl AlertNotices for PushedNotices {
         for one in told {
             notices.sent += usize::from(one.sent);
             notices.silent += usize::from(!one.sent && one.failed.is_empty());
+            notices.credentials_refused += usize::from(one.credentials_refused);
             without_receipt += one.without_receipt;
             for code in one.failed {
                 *notices.failed.entry(code).or_default() += 1;
@@ -268,7 +276,6 @@ mod tests {
     use barras_kernel::{FixedClock, SessionId, SystemClock};
     use barras_markets::testing::reached_alert;
     use barras_settings::domain::delivery::{Delivery, PushRefusal};
-    use barras_settings::domain::errors::SettingsError;
     use barras_settings::domain::language::Language;
     use barras_settings::domain::push_token::PushToken;
     use barras_settings::ports::{PushMessage, SessionToken, Targets};
@@ -311,13 +318,18 @@ mod tests {
         assert_eq!(job.deadline(), DEADLINE);
     }
 
-    // The worst a batch can take, from what its client waits: it must end before the deadline.
+    // The worst the push service can make of a batch, from what the client waits: it must leave the
+    // database a second a round at least before the deadline.
     #[test]
     fn a_batch_begun_last_has_the_time_to_be_told_whole() {
-        let one = PUSH_CLIENT.request_timeout * PUSH_CLIENT.attempts + Duration::from_millis(500);
+        // No backoff is longer than the one before the first retry, a quarter of a second.
+        let waits = PUSH_CLIENT.longest_retry_after * (PUSH_CLIENT.attempts - 1);
+        let one = PUSH_CLIENT.request_timeout * PUSH_CLIENT.attempts + waits;
         let rounds = u32::try_from(100_usize.div_ceil(AT_ONCE)).unwrap();
 
-        assert!(LAST_BATCH_AFTER + one * rounds < DEADLINE);
+        let database = Duration::from_secs(1) * rounds;
+
+        assert!(LAST_BATCH_AFTER + one * rounds + database < DEADLINE);
     }
 
     /// The job at `second` seconds past a minute, with a database that fails every use at once.
@@ -422,6 +434,7 @@ mod tests {
             sent: 1,
             silent: 3,
             failed: BTreeMap::from([("message_rate_exceeded", 1)]),
+            credentials_refused: 0,
         };
         assert_eq!(sent, expected);
 

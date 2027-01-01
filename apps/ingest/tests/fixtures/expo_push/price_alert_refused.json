@@ -1,0 +1,30 @@
+{
+  "origin": "Written by hand on 2027-01-02: the request of a price alert's notice (BAR-57 plan R10), and the answer that Expo gave on 2027-01-01 to a request for receipts with an access token that is not valid. The tokens and the id are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer e2e-alerts-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[e2e-a]",
+            "title": "Alerta de precio",
+            "body": "Bitcoin llegó a 100.000 USD."
+          }
+        ]
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "receipts_refused_answer.json"
+      }
+    }
+  ]
+}

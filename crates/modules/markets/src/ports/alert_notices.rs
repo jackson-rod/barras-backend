@@ -22,4 +22,18 @@ pub struct NoticesSent {
     pub silent: usize,
     /// What failed, by its stable code: a whole notice, or the message to one phone.
     pub failed: BTreeMap<&'static str, usize>,
+    /// Those of `failed` that the service refused for our credentials, so that it surely took nothing.
+    pub credentials_refused: usize,
+}
+
+impl NoticesSent {
+    /// Whether none was sent and something failed: what comes next would fail too.
+    pub fn none_taken(&self) -> bool {
+        self.sent == 0 && !self.failed.is_empty()
+    }
+
+    /// Whether our credentials are all that failed, and nobody was told.
+    pub fn surely_untold(&self) -> bool {
+        self.none_taken() && self.failed.values().sum::<usize>() == self.credentials_refused
+    }
 }

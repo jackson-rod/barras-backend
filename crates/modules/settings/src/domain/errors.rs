@@ -26,6 +26,10 @@ pub enum SettingsError {
     /// it; the command `notify` prints it.
     #[error("the push service is unavailable")]
     PushUnavailable(#[source] Cause),
+    /// The push service refused our credentials, and so the request whole: it surely took nothing. No
+    /// route answers it either.
+    #[error("the push service refused the credentials")]
+    PushRefused(#[source] Cause),
 }
 
 // The codes as constants too, for the routes that list them.
@@ -34,6 +38,7 @@ impl SettingsError {
     pub const TIME_ZONE_UNKNOWN: &'static str = "TIME_ZONE_UNKNOWN";
     pub const UNAVAILABLE: &'static str = "SETTINGS_UNAVAILABLE";
     pub const PUSH_UNAVAILABLE: &'static str = "PUSH_UNAVAILABLE";
+    pub const PUSH_REFUSED: &'static str = "PUSH_REFUSED";
 }
 
 impl AppError for SettingsError {
@@ -43,6 +48,7 @@ impl AppError for SettingsError {
             Self::TimeZoneUnknown => Self::TIME_ZONE_UNKNOWN,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::PushUnavailable(_) => Self::PUSH_UNAVAILABLE,
+            Self::PushRefused(_) => Self::PUSH_REFUSED,
         }
     }
 
@@ -50,7 +56,9 @@ impl AppError for SettingsError {
         match self {
             Self::NameRequired => ErrorKind::Conflict,
             Self::TimeZoneUnknown => ErrorKind::Validation,
-            Self::Unavailable(_) | Self::PushUnavailable(_) => ErrorKind::Unavailable,
+            Self::Unavailable(_) | Self::PushUnavailable(_) | Self::PushRefused(_) => {
+                ErrorKind::Unavailable
+            }
         }
     }
 }
@@ -59,7 +67,7 @@ impl AppError for SettingsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 4] {
+    fn every_error() -> [(SettingsError, &'static str, ErrorKind); 5] {
         [
             (
                 SettingsError::NameRequired,
@@ -81,6 +89,11 @@ mod tests {
                 "PUSH_UNAVAILABLE",
                 ErrorKind::Unavailable,
             ),
+            (
+                SettingsError::PushRefused("the access token did not answer".into()),
+                "PUSH_REFUSED",
+                ErrorKind::Unavailable,
+            ),
         ]
     }
 
@@ -97,6 +110,7 @@ mod tests {
         for error in [
             SettingsError::Unavailable("postgres did not answer".into()),
             SettingsError::PushUnavailable("the push service did not answer".into()),
+            SettingsError::PushRefused("the access token did not answer".into()),
         ] {
             assert!(!error.to_string().contains("did not answer"), "{error}");
             let source = error.source().map(ToString::to_string);

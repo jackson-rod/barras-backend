@@ -37,6 +37,8 @@ pub fn reached_alert(n: u32) -> ReachedAlert {
 #[derive(Debug)]
 pub struct FakeReachedAlerts {
     waiting: Mutex<Vec<ReachedAlert>>,
+    /// Those marked, with when.
+    fired: Mutex<Vec<(ReachedAlert, OffsetDateTime)>>,
     turned_on_once_read: Mutex<Option<PriceAlertId>>,
     pub clock: Arc<FixedClock>,
     pub outage: Outage,
@@ -46,6 +48,7 @@ impl FakeReachedAlerts {
     pub fn of(alerts: Vec<ReachedAlert>) -> Self {
         Self {
             waiting: Mutex::new(alerts),
+            fired: Mutex::default(),
             turned_on_once_read: Mutex::default(),
             clock: Arc::new(FixedClock::new(datetime!(2027-01-01 12:00 UTC))),
             outage: Outage::default(),
@@ -87,18 +90,34 @@ impl ReachedAlertStore for FakeReachedAlerts {
     async fn fire(
         &self,
         alerts: &[ReachedAlert],
-        _: OffsetDateTime,
+        at: OffsetDateTime,
     ) -> Result<Vec<PriceAlertId>, MarketsError> {
         self.outage.check()?;
         let asked: HashSet<_> = alerts
             .iter()
             .map(|alert| (alert.id, alert.turned_on_at))
             .collect();
-        let fired = lock(&self.waiting)
+        let fired: Vec<ReachedAlert> = lock(&self.waiting)
             .extract_if(.., |alert| asked.contains(&(alert.id, alert.turned_on_at)))
-            .map(|alert| alert.id)
             .collect();
-        Ok(fired)
+        let ids = fired.iter().map(|alert| alert.id).collect();
+        lock(&self.fired).extend(fired.into_iter().map(|alert| (alert, at)));
+        Ok(ids)
+    }
+
+    async fn put_back(
+        &self,
+        alerts: &[ReachedAlert],
+        fired_at: OffsetDateTime,
+    ) -> Result<usize, MarketsError> {
+        self.outage.check()?;
+        let back: Vec<ReachedAlert> = lock(&self.fired)
+            .extract_if(.., |(alert, at)| *at == fired_at && alerts.contains(alert))
+            .map(|(alert, _)| alert)
+            .collect();
+        let count = back.len();
+        lock(&self.waiting).extend(back);
+        Ok(count)
     }
 }
 
@@ -143,6 +162,8 @@ enum Answer {
     Sent,
     Silent,
     Failed(&'static str),
+    /// So many refused for our credentials, and the rest failed otherwise.
+    Refused(usize),
 }
 
 /// The notices sent, a list for each batch.
@@ -160,6 +181,17 @@ impl FakeAlertNotices {
     /// Every notice fails from now on, with `code`.
     pub fn fail_with(&self, code: &'static str) {
         *lock(&self.answer) = Answer::Failed(code);
+    }
+
+    /// The service refuses our credentials for the first `count` notices of each batch from now on, and
+    /// answers none of the others.
+    pub fn refuse_credentials(&self, count: usize) {
+        *lock(&self.answer) = Answer::Refused(count);
+    }
+
+    /// Every notice is sent from now on.
+    pub fn take(&self) {
+        *lock(&self.answer) = Answer::Sent;
     }
 
     /// Everybody has turned the kind off.
@@ -186,6 +218,17 @@ impl AlertNotices for FakeAlertNotices {
                 failed: BTreeMap::from([(code, count)]),
                 ..NoticesSent::default()
             },
+            Answer::Refused(refused) => {
+                let counts = [
+                    ("PUSH_REFUSED", refused),
+                    ("PUSH_UNAVAILABLE", count - refused),
+                ];
+                NoticesSent {
+                    failed: counts.into_iter().filter(|(_, count)| *count > 0).collect(),
+                    credentials_refused: refused,
+                    ..NoticesSent::default()
+                }
+            }
         }
     }
 }

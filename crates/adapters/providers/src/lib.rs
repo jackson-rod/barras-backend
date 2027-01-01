@@ -75,7 +75,7 @@
 //!   notifications to Expo's push service at its [`SourceUrl`], with the robot user's access token
 //!   as a [`BearerToken`], in requests of at most 100 messages, one after the other, and reads each
 //!   message's result, in order, by its code alone, since the service's text quotes the token. The
-//!   first request failing makes the send `PUSH_UNAVAILABLE`; a later one leaves its messages and
+//!   first request failing makes the send `PUSH_UNAVAILABLE`, or `PUSH_REFUSED` for a 401 or a 403; a later one leaves its messages and
 //!   those after it refused `Unanswered`, and sends nothing more.
 //!
 //! Behind the `testing` feature, [`sample::SampleProvider`] reads one JSON document: the template's

@@ -10,7 +10,7 @@ use crate::domain::push_ticket::{PushTicketId, Receipt};
 /// The most tickets the service answers for at once.
 pub const RECEIPTS_AT_ONCE: u16 = 1_000;
 
-/// A failure is `PushUnavailable`.
+/// A failure is `PushUnavailable`, or `PushRefused` when the service refuses our credentials.
 #[async_trait]
 pub trait PushReceipts: Send + Sync {
     /// The receipt of each of the tickets, `RECEIPTS_AT_ONCE` at most, that has one. The service does

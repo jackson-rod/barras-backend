@@ -13,7 +13,8 @@ use crate::ports::{AlertNotices, NoticesSent, ReachedAlertStore, TrackerPlans};
 /// How many alerts are marked at once, and so the most whose notice a run cut short loses.
 const BATCH: usize = 100;
 
-/// Marks a batch as fired, then sends it, so that each notice is sent once or not at all.
+/// Marks a batch as fired, then sends it, so that each notice is sent once or not at all. A batch of
+/// which surely nobody was told is put back.
 pub struct CheckPriceAlerts {
     pub alerts: Arc<dyn ReachedAlertStore>,
     pub plans: Arc<dyn TrackerPlans>,
@@ -33,6 +34,9 @@ pub struct CheckPriceAlertsOutput {
     pub failed: BTreeMap<&'static str, usize>,
     /// Those of the batches not begun, which the next run takes.
     pub left: usize,
+    /// How many of a batch were put back to wait, when our credentials were refused and the run ended
+    /// there.
+    pub put_back: Option<usize>,
     /// Why the run ended early, if it did; what the counts say was done all the same.
     pub failure: Option<MarketsError>,
 }
@@ -67,7 +71,8 @@ impl CheckPriceAlerts {
             if stopped() {
                 break;
             }
-            let fired = self.alerts.fire(batch, self.clock.now()).await?;
+            let now = self.clock.now();
+            let fired = self.alerts.fire(batch, now).await?;
             output.left -= batch.len();
             output.fired += fired.len();
             let to_tell: Vec<ReachedAlert> = batch
@@ -76,9 +81,15 @@ impl CheckPriceAlerts {
                 .cloned()
                 .collect();
             let told = self.notices.send(&to_tell).await;
-            // What is marked is not sent again, so a service that is down must not take them all.
-            let none_taken = told.sent == 0 && !told.failed.is_empty();
+            let (none_taken, untold) = (told.none_taken(), told.surely_untold());
             output.add(told);
+            if untold {
+                let put_back = self.alerts.put_back(&to_tell, now).await?;
+                output.fired -= put_back;
+                output.left += put_back;
+                output.put_back = Some(put_back);
+            }
+            // What is marked is not sent again, so a service that is down must not take them all.
             if none_taken {
                 break;
             }
@@ -220,6 +231,52 @@ mod tests {
         assert!(output.failure.is_none());
         assert_eq!((output.fired, output.sent, output.left), (100, 0, 150));
         assert_eq!(output.failed, BTreeMap::from([("PUSH_UNAVAILABLE", 100)]));
+        assert_eq!((output.put_back, checked.alerts.waiting()), (None, 150));
+    }
+
+    #[tokio::test]
+    async fn a_batch_refused_for_our_credentials_waits_again_and_the_next_run_tells_it() {
+        let checked = Checked::of(1, 250);
+        checked.notices.refuse_credentials(100);
+
+        let output = checked.run(&|| false).await;
+
+        assert!(output.failure.is_none());
+        assert_eq!((output.fired, output.left), (0, 250));
+        assert_eq!(output.failed, BTreeMap::from([("PUSH_REFUSED", 100)]));
+        assert_eq!(
+            (output.put_back, checked.alerts.waiting()),
+            (Some(100), 250)
+        );
+        checked.notices.take();
+        assert_eq!(checked.run(&|| false).await.sent, 250);
+    }
+
+    // One of them may have gone out, and nothing tells which.
+    #[tokio::test]
+    async fn a_batch_of_which_one_failed_otherwise_is_not_put_back() {
+        let checked = Checked::of(1, 250);
+        checked.notices.refuse_credentials(99);
+
+        let output = checked.run(&|| false).await;
+
+        assert_eq!((output.put_back, output.fired), (None, 100));
+        assert_eq!(checked.alerts.waiting(), 150);
+    }
+
+    #[tokio::test]
+    async fn a_batch_of_which_one_was_sent_is_not_put_back() {
+        let refused = NoticesSent {
+            failed: BTreeMap::from([("PUSH_REFUSED", 2)]),
+            credentials_refused: 2,
+            ..NoticesSent::default()
+        };
+        assert!(refused.surely_untold());
+
+        let one_sent = NoticesSent { sent: 1, ..refused };
+
+        assert!(!one_sent.surely_untold());
+        assert!(!NoticesSent::default().surely_untold());
     }
 
     #[tokio::test]

@@ -633,6 +633,8 @@ async fn barras_ingest_marks_an_alert_as_fired_and_changes_nothing_else_of_one()
     let plans = SubscriptionRepository::for_a_job(&pools);
     plans.readings(&[reached[0].user]).await.unwrap();
     assert_eq!(alerts.fire(&reached, now).await.unwrap().len(), 1);
+    assert_eq!(alerts.put_back(&reached, now).await.unwrap(), 1);
+    assert_eq!(alerts.fire(&reached, now).await.unwrap().len(), 1);
     assert_eq!(staged.count("price_alerts WHERE state = 'fired'"), "1");
 }
 

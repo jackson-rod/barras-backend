@@ -22,7 +22,7 @@ use crate::bearer::{BearerToken, NotABearerToken};
 use crate::error::{Cause, Kind, ProviderError, error_of_status};
 use crate::metrics::{ProviderMetrics, Series};
 use crate::pace::Pace;
-use crate::retry::{ATTEMPTS, Attempts, RandomJitter, Retry, retrying};
+use crate::retry::{ATTEMPTS, Attempts, LONGEST_RETRY_AFTER, RandomJitter, Retry, retrying};
 
 /// What a provider's client sends as its user agent: the binary that runs it and the binary's
 /// version, as in `barras-ingest/0.1.0`, naming no person and no company contact (BAR-6 spec
@@ -62,6 +62,9 @@ pub struct ClientSettings {
     pub max_body_bytes: usize,
     /// How many attempts a request gets at most, the first included: 3 by default.
     pub attempts: u32,
+    /// The longest `Retry-After` waited for: 30 seconds by default. A longer one goes back to the
+    /// caller at once.
+    pub longest_retry_after: Duration,
 }
 
 impl Default for ClientSettings {
@@ -71,6 +74,7 @@ impl Default for ClientSettings {
             request_timeout: Duration::from_secs(10),
             max_body_bytes: 8 * 1024 * 1024,
             attempts: ATTEMPTS,
+            longest_retry_after: LONGEST_RETRY_AFTER,
         }
     }
 }
@@ -162,6 +166,12 @@ impl ProviderClient {
         self
     }
 
+    /// The attempts a request of this client gets under `policy`.
+    fn attempts(&self, policy: Retry) -> Attempts {
+        Attempts::at_most(self.settings.attempts, policy)
+            .waiting_at_most(self.settings.longest_retry_after)
+    }
+
     /// Gets `url` and reads its body as a JSON document of the type `T`, making the attempts the
     /// template allows. A URL that is not `https`, nor `http` on a loopback host, is refused
     /// before any attempt.
@@ -181,7 +191,7 @@ impl ProviderClient {
         if !is_allowed_origin(url) {
             return Err(ProviderError::InsecureOrigin);
         }
-        let attempts = Attempts::at_most(self.settings.attempts, Retry::Always);
+        let attempts = self.attempts(Retry::Always);
         retrying(self.provider, &RandomJitter, attempts, || {
             let request = self.http.get(url.clone());
             self.attempt(request.header(ACCEPT, self.accept.clone()), &decode)
@@ -219,7 +229,7 @@ impl ProviderClient {
         let body = serde_json::to_vec(body)
             .map_err(|_| ProviderError::UnexpectedResponse(Cause::new(Kind::BodyNotJson)))?;
         let json_type = HeaderValue::from_static("application/json");
-        let attempts = Attempts::at_most(self.settings.attempts, Retry::UnlessSent);
+        let attempts = self.attempts(Retry::UnlessSent);
         retrying(self.provider, &RandomJitter, attempts, || {
             let request = self
                 .http
@@ -254,8 +264,7 @@ impl ProviderClient {
             Idempotent::Get => Method::GET,
             Idempotent::Delete => Method::DELETE,
         };
-        let attempts =
-            Attempts::at_most(self.settings.attempts, Retry::Always).until(call.deadline);
+        let attempts = self.attempts(Retry::Always).until(call.deadline);
         let answer = retrying(self.provider, &RandomJitter, attempts, || async {
             if let Some(pace) = &self.pace {
                 pace.turn().await;
@@ -705,6 +714,7 @@ pub(crate) mod tests {
                 request_timeout: Duration::from_secs(10),
                 max_body_bytes: 8 * 1024 * 1024,
                 attempts: 3,
+                longest_retry_after: Duration::from_secs(30),
             }
         );
     }

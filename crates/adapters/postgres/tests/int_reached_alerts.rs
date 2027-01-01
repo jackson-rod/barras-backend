@@ -191,6 +191,46 @@ async fn an_alert_turned_on_again_since_it_was_read_still_waits() {
     assert!(stored.state_of(id).starts_with("waiting"));
 }
 
+// Nobody was told of them, so they wait as if they had never fired.
+#[tokio::test]
+async fn an_alert_put_back_waits_since_it_was_turned_on_and_is_reached_again() {
+    let stored = Stored::start().await;
+    stored.bar(-3, 110, 90);
+    let id = stored.alert(at(-5), "above", 100);
+    let reached = stored.reached().await;
+    stored.alerts.fire(&reached, now()).await.unwrap();
+
+    assert_eq!(stored.alerts.put_back(&reached, now()).await.unwrap(), 1);
+
+    assert_eq!(stored.state_of(id), "waiting|");
+    assert_eq!(stored.reached().await, reached);
+    assert_eq!(stored.alerts.put_back(&reached, now()).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_alert_fired_at_another_time_turned_on_again_or_held_is_not_put_back() {
+    let stored = Stored::start().await;
+    stored.bar(-3, 110, 90);
+    let [earlier, again, held] =
+        [0, 1, 2].map(|seconds| stored.alert(at(-5) + Duration::seconds(seconds), "above", 100));
+    let reached = stored.reached().await;
+    stored.alerts.fire(&reached, now()).await.unwrap();
+    stored.ledger.script(&format!(
+        "UPDATE barras.price_alerts SET fired_at = fired_at - interval '1 minute' WHERE id = '{earlier}'; \
+         UPDATE barras.price_alerts SET turned_on_at = '{}' WHERE id = '{again}';",
+        at(-1)
+    ));
+    let statement = "SELECT FROM barras.price_alerts WHERE id = ANY($1) FOR UPDATE";
+    let holder = Held::on(&stored.ledger, statement, &[held.as_uuid()]).await;
+
+    assert_eq!(stored.alerts.put_back(&reached, now()).await.unwrap(), 0);
+
+    holder.release().await;
+    for id in [earlier, again, held] {
+        assert!(stored.state_of(id).starts_with("fired"));
+    }
+}
+
 #[tokio::test]
 async fn two_runs_at_once_mark_each_alert_once() {
     let stored = Stored::start().await;
@@ -238,7 +278,9 @@ async fn a_database_out_of_reach_is_an_outage() {
     let read = alerts.reached(now()).await.unwrap_err();
     let fired = alerts.fire(&[], now()).await.unwrap_err();
 
-    for failure in [read, fired] {
+    let put_back = alerts.put_back(&[], now()).await.unwrap_err();
+
+    for failure in [read, fired, put_back] {
         assert_eq!(failure.code(), "MARKETS_UNAVAILABLE");
     }
 }

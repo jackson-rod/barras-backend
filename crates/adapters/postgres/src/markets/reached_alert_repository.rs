@@ -55,6 +55,14 @@ impl TryFrom<ReachedRow> for ReachedAlert {
     }
 }
 
+/// The ids of `alerts` and when each was turned on, by which a write finds them as they were read.
+fn marks_of(alerts: &[ReachedAlert]) -> (Vec<Uuid>, Vec<OffsetDateTime>) {
+    alerts
+        .iter()
+        .map(|alert| (alert.id.as_uuid(), alert.turned_on_at))
+        .unzip()
+}
+
 #[async_trait]
 impl ReachedAlertStore for MarketsReachedAlertRepository {
     async fn reached(&self, now: OffsetDateTime) -> Result<Vec<ReachedAlert>, MarketsError> {
@@ -119,10 +127,7 @@ impl ReachedAlertStore for MarketsReachedAlertRepository {
         alerts: &[ReachedAlert],
         at: OffsetDateTime,
     ) -> Result<Vec<PriceAlertId>, MarketsError> {
-        let (ids, times): (Vec<Uuid>, Vec<OffsetDateTime>) = alerts
-            .iter()
-            .map(|alert| (alert.id.as_uuid(), alert.turned_on_at))
-            .unzip();
+        let (ids, times) = marks_of(alerts);
         // The lock reads the row again as the last write left it, so the two conditions hold of what
         // is marked, whatever was read before.
         let fired = sqlx::query_scalar!(
@@ -145,6 +150,34 @@ impl ReachedAlertStore for MarketsReachedAlertRepository {
         .await
         .map_err(database)?;
         Ok(fired.into_iter().map(PriceAlertId::from_uuid).collect())
+    }
+
+    async fn put_back(
+        &self,
+        alerts: &[ReachedAlert],
+        fired_at: OffsetDateTime,
+    ) -> Result<usize, MarketsError> {
+        let (ids, times) = marks_of(alerts);
+        let waiting = sqlx::query_scalar!(
+            "WITH held AS (
+                 SELECT alert.id
+                 FROM barras.price_alerts AS alert
+                 JOIN UNNEST($1::uuid[], $2::timestamptz[]) AS read (id, turned_on_at)
+                     ON read.id = alert.id AND read.turned_on_at = alert.turned_on_at
+                 WHERE alert.state = 'fired' AND alert.fired_at = $3
+                 FOR NO KEY UPDATE OF alert SKIP LOCKED
+             )
+             UPDATE barras.price_alerts AS alert SET state = 'waiting', fired_at = NULL
+             FROM held WHERE alert.id = held.id
+             RETURNING alert.id",
+            &ids,
+            &times,
+            fired_at,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database)?;
+        Ok(waiting.len())
     }
 }
 

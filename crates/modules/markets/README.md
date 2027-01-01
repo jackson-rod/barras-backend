@@ -152,7 +152,8 @@ of the source `MARKET_SOURCE_FAILED`.
   notice of each that it marked. An alert is marked first, so that no failure tells anybody twice: a
   notice that fails is lost, and counted by its code. It begins no batch once its caller says to stop,
   nor after one of which no notice was sent and one failed: what is left still waits, and the next run
-  finds it (BAR-57 plan R6, R8 to R10).
+  finds it (BAR-57 plan R6, R8 to R10). A batch of which nothing was sent, and whose every failure is the
+  push service refusing our credentials, is put back to wait: surely nobody was told.
 - `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
   `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
   and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
@@ -224,7 +225,7 @@ for whole.
   decides with `price_alert::may_wait`, and `delete`. Both count under one lock of the person's.
 - `ReachedAlertStore`: `reached`, the waiting alerts that a minute bar reached since they were turned on,
   in one query; `fire`, which marks those that still wait since the same moment and answers which, in
-  one step that waits for no other.
+  one step that waits for no other; `put_back`, which makes those marked at a time wait again.
 - `TrackerPlans`: whose plan has the alerts, in one query, and `AlertNotices`, which sends the notices.
   Billing and settings know; `apps/ingest/src/price_alerts.rs` bridges them.
 - `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose

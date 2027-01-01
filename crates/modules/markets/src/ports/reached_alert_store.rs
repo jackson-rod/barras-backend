@@ -22,4 +22,13 @@ pub trait ReachedAlertStore: Send + Sync {
         alerts: &[ReachedAlert],
         at: OffsetDateTime,
     ) -> Result<Vec<PriceAlertId>, MarketsError>;
+
+    /// Makes those of `alerts` that `fire` marked at `fired_at` wait again, since they were turned on,
+    /// in one step, and answers how many. One changed since, or that another step holds, is passed
+    /// over.
+    async fn put_back(
+        &self,
+        alerts: &[ReachedAlert],
+        fired_at: OffsetDateTime,
+    ) -> Result<usize, MarketsError>;
 }

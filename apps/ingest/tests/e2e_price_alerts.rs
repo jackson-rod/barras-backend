@@ -9,6 +9,7 @@ mod support;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use barras_adapter_jobs::{Job, JobError};
 use barras_adapter_postgres::{DatabaseUrl, Pools, migrate};
@@ -213,6 +214,68 @@ async fn while_expo_is_down_a_notice_is_lost_and_counted_by_its_code() {
                     "code": "PUSH_UNAVAILABLE", "count": 1}),
         ]
     );
+    assert_says_nobody(&lines);
+}
+
+// Nothing was sent, so nothing is lost: the alert waits for a token that Expo takes.
+#[tokio::test]
+async fn an_access_token_refused_fires_nothing_and_the_next_run_tells() {
+    let (database, pools) = database().await;
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert_refused.json")).await;
+
+    let (refused, lines) = logged(run(&job(&pools, &service.url()))).await;
+
+    assert_eq!(refused.unwrap_err().code(), "PUSH_REFUSED");
+    assert_eq!(states(&database), "waiting waiting");
+    assert_says_nobody(&lines);
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert.json")).await;
+    run(&job(&pools, &service.url())).await.unwrap();
+    assert_eq!(states(&database), "fired waiting");
+}
+
+// Expo may have taken it: twice is worse than never.
+#[tokio::test]
+async fn a_notice_with_no_answer_in_time_is_not_put_back() {
+    let (database, pools) = database().await;
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert_slow.json")).await;
+
+    run(&job(&pools, &service.url())).await.unwrap();
+
+    assert_eq!(states(&database), "fired waiting");
+}
+
+#[tokio::test]
+async fn a_long_wait_that_expo_asks_for_is_not_waited_for() {
+    let (database, pools) = database().await;
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert_limited.json")).await;
+    let began = Instant::now();
+
+    run(&job(&pools, &service.url())).await.unwrap();
+
+    assert!(began.elapsed() < Duration::from_secs(10));
+    assert_eq!(states(&database), "fired waiting");
+}
+
+#[tokio::test]
+async fn a_subscription_that_cannot_be_read_keeps_its_person_s_alert_alone_waiting() {
+    let (database, pools) = database().await;
+    database.psql(&format!(
+        "INSERT INTO barras.billing_customers (user_id, customer_id, created_at, read_at) \
+             VALUES ('{LUIS}', gen_random_uuid(), now(), TIMESTAMPTZ '2027-01-01 10:00:00Z'); \
+         INSERT INTO barras.subscriptions \
+             (user_id, subscription_id, gives_access, ends_at, renews, state, store, environment) \
+             VALUES ('{LUIS}', 'sub-2', true, TIMESTAMPTZ '2027-02-01 00:00:00Z', true, 'new', \
+                     'app_store', 'production')"
+    ));
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert.json")).await;
+
+    let (run, lines) = logged(run(&job(&pools, &service.url()))).await;
+
+    run.unwrap();
+    assert_eq!(states(&database), "fired waiting");
+    let unread =
+        json!({"message": "the subscriptions of some people could not be read", "count": 1});
+    assert_eq!(fields(&lines)[0], &unread);
     assert_says_nobody(&lines);
 }
 

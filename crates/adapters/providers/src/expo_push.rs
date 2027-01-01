@@ -93,7 +93,7 @@ impl ExpoPushSender {
 #[async_trait]
 impl PushSender for ExpoPushSender {
     /// Sends the messages in requests of at most 100, one after the other. The first request
-    /// failing makes the send `PUSH_UNAVAILABLE`. A later one failing sends nothing more and
+    /// failing makes the send `PUSH_UNAVAILABLE`, or `PUSH_REFUSED`. A later one failing sends nothing more and
     /// answers `Ok`: the earlier deliveries, then `Unanswered` for each message of the failed
     /// request and of every request after it. The service took the earlier requests, and an error
     /// would invite a retry that sends their messages twice (BAR-31 plan S3).
@@ -104,7 +104,7 @@ impl PushSender for ExpoPushSender {
                 Ok(answered) => deliveries.extend(answered),
                 // No request was taken yet, so a retry sends nothing twice.
                 Err(error) if deliveries.is_empty() => {
-                    return Err(SettingsError::PushUnavailable(error.into()));
+                    return Err(failed(error));
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -136,13 +136,20 @@ impl PushReceipts for ExpoPushSender {
                 &ReceiptsAsked { ids },
             )
             .await;
-        let Receipts { mut data } =
-            answered.map_err(|error| SettingsError::PushUnavailable(error.into()))?;
+        let Receipts { mut data } = answered.map_err(failed)?;
         let told = |ticket: &PushTicketId| {
             let result = data.remove(ticket.as_str())?;
             Some((ticket.clone(), receipt(result)))
         };
         Ok(tickets.iter().filter_map(told).collect())
+    }
+}
+
+/// A request that failed whole. A 401 or a 403 refuses the access token, whatever the request held.
+fn failed(error: ProviderError) -> SettingsError {
+    match error {
+        ProviderError::Rejected { status: 401 | 403 } => SettingsError::PushRefused(error.into()),
+        _ => SettingsError::PushUnavailable(error.into()),
     }
 }
 
