@@ -1,12 +1,13 @@
 //! The rights of the database's roles, from the real `infra/staging/sql/roles.sql` (BAR-112 plan
 //! S16): run once before the migrations, which run as `barras_owner`, as the deploy's `migrate`
 //! runs them, and once after them, as `infra/staging/deploy.sh` does. Then `barras_ingest` reads
-//! and writes none of the refresh tokens' digests, the passkeys, the favourites, the categories
-//! people made, their transfers, the movements of their investments, their budgets and their goals
+//! and writes none of the refresh tokens' digests, the passkeys, the favourites, the lists of
+//! instruments, the categories people made, their transfers, the movements of their investments, their budgets and their goals
 //! with the contributions to them, which no job needs, and still reads the sessions; it records what
 //! repeats every month, and of the transactions and the claims reads only what counts a person's, and
 //! changes and deletes none; it moves a repetition's next day and an account's balance on, and
-//! neither makes nor deletes one of either (BAR-115 plan R10); a purge as
+//! neither makes nor deletes one of either (BAR-115 plan R10); it reads the price alerts and marks one
+//! as fired, and changes nothing else of one (BAR-57 plan R9); a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -200,6 +201,15 @@ impl Staged {
                  VALUES (uuidv7(), '{ANA}', sha256('ana passkey'::bytea), '{{}}', now()); \
              INSERT INTO barras.favorites (user_id, instrument_id, created_at) \
                  VALUES ('{ANA}', '01a295e5-e000-7000-8000-0000000a0001', now()); \
+             INSERT INTO barras.watchlists (id, user_id, name, created_at, updated_at) \
+                 VALUES (uuidv7(), '{ANA}', 'Cripto', now(), now()); \
+             INSERT INTO barras.watchlist_items (watchlist_id, position, instrument_id) \
+                 SELECT id, 1, '01a295e5-e000-7000-8000-0000000a0001' FROM barras.watchlists; \
+             INSERT INTO barras.price_alerts \
+                 (id, user_id, instrument_id, price, direction, state, turned_on_at, created_at, \
+                  updated_at) \
+                 VALUES (uuidv7(), '{ANA}', '01a295e5-e000-7000-8000-0000000a0001', 90000, \
+                         'above', 'waiting', now(), now(), now()); \
              INSERT INTO barras.categories (id, user_id, kind, name, created_at, updated_at) \
                  VALUES (uuidv7(), '{ANA}', 'expense', 'Mascotas', now(), now()); \
              INSERT INTO barras.budgets \
@@ -310,6 +320,8 @@ async fn barras_ingest_neither_reads_nor_writes_what_no_job_needs_and_still_read
         "refresh_tokens",
         "passkeys",
         "favorites",
+        "watchlists",
+        "watchlist_items",
         "categories",
         "transfers",
         "investment_movements",
@@ -403,6 +415,9 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "refresh_tokens",
         "passkeys",
         "favorites",
+        "watchlists",
+        "watchlist_items",
+        "price_alerts",
         "categories",
         "user_consents",
         "accounts",
@@ -572,6 +587,33 @@ async fn barras_ingest_records_what_repeats_and_neither_reads_nor_changes_a_tran
     let repeated = "transactions WHERE repeated AND amount = 300 AND note = 'Veterinario'";
     assert_eq!(staged.count(repeated), "1");
     assert_eq!(staged.count("accounts WHERE balance = 700"), "1");
+}
+
+#[tokio::test]
+async fn barras_ingest_marks_an_alert_as_fired_and_changes_nothing_else_of_one() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let mut ingest = staged.connect_as("barras_ingest").await;
+    for write in [
+        "INSERT INTO barras.price_alerts DEFAULT VALUES",
+        "UPDATE barras.price_alerts SET price = 1",
+        "UPDATE barras.price_alerts SET turned_on_at = now()",
+        "DELETE FROM barras.price_alerts",
+    ] {
+        let written = running(&mut ingest, write).await;
+        assert_eq!(written.as_deref(), Some(REFUSED), "{write}");
+    }
+    assert_eq!(staged.changed_by_ingest("price_alerts"), "fired_at,state");
+    // A deploy between two runs takes nothing from the job.
+    staged.roles();
+
+    let fire = "UPDATE barras.price_alerts SET state = 'fired', fired_at = now() \
+                WHERE id IN (SELECT id FROM barras.price_alerts \
+                             WHERE state = 'waiting' AND turned_on_at <= now() \
+                             FOR UPDATE SKIP LOCKED)";
+
+    assert_eq!(running(&mut ingest, fire).await, None);
+    assert_eq!(staged.count("price_alerts WHERE state = 'fired'"), "1");
 }
 
 // The state a deploy finds before the migrations of BAR-115, and before the one that brought the
