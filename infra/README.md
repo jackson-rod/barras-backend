@@ -55,7 +55,7 @@ sudo barras/infra/staging/secrets.sh
 
 Before you close that session, open a second one, to be sure that you still can.
 
-The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token. RevenueCat's project, its two secret keys and its webhook secret may be left empty, all four, which leaves billing off. Make each key in RevenueCat for its binary, of its API v2: `barras-api`'s has the permission `customer_information:subscriptions:read` alone, and `barras-ingest`'s that one and `customer_information:customers:read_write`, with which it deletes the customers of accounts deleted. Any other value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
+The secrets script asks for the email service's URL and sender, the app's ids at Apple and Google, and Expo's token, with which `barras-ingest` sends the notices of the price alerts and reads their receipts. RevenueCat's project, its two secret keys and its webhook secret may be left empty, all four, which leaves billing off. Make each key in RevenueCat for its binary, of its API v2: `barras-api`'s has the permission `customer_information:subscriptions:read` alone, and `barras-ingest`'s that one and `customer_information:customers:read_write`, with which it deletes the customers of accounts deleted. Any other value that does not exist yet takes a well-formed placeholder, as `.env.example` shows: the sign-in it belongs to then refuses everyone, and the email code still works. Keep a copy of `API_RETENTION_KEY` and of `API_DRAFT_KEY` in your password manager: `sudo grep -E 'API_(RETENTION|DRAFT)_KEY' /etc/barras/api.env`.
 
 ### 5. GitHub
 
@@ -188,7 +188,8 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 
 | Secret | How |
 | --- | --- |
-| The mail server's, Expo's, the app's ids | Edit `api.env` and `ingest.env` |
+| The mail server's, the app's ids | Edit `api.env` and `ingest.env` |
+| Expo's, `INGEST_EXPO_ACCESS_TOKEN` | Edit `ingest.env`. The address of its service comes with the deploy, so an empty token stops `barras-ingest` from starting; a wrong one fails each notice and each reading of the receipts, in the logs and in `provider_requests_total`, and the rest goes on |
 | RevenueCat's, `API_REVENUECAT_…` and `INGEST_REVENUECAT_…` | Add or edit the three of `api.env` and the two of `ingest.env` at once, each file with its own key (section 4 says what each may do): with only some of a file's the binary does not start, and with none billing is off |
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |

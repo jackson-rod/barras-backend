@@ -103,8 +103,8 @@ minutes, or it is `MARKETS_UNAVAILABLE`; at the price already, it is `ALERT_ALRE
 
 A list and an alert are made once under the `id` the app gives them (ADR-0056): 201 the first time, 200
 on a repeat with the record as it is now, whatever would refuse a first try. Whoever loses Pro keeps
-them, and reaches them again on coming back. Nothing fires an alert yet: that is the job of BAR-57's
-plan, R6.
+them, and reaches them again on coming back; `barras-ingest`'s job `check_price_alerts` fires those of
+whoever is on Pro, each minute, and tells them (BAR-57 plan R6 to R10).
 
 ## Use cases
 
@@ -147,6 +147,12 @@ of the source `MARKET_SOURCE_FAILED`.
   it goes to the store in the `Attempt`, so that a repeat is found first.
 - `EditPriceAlert`: judges a price the same way and turns the alert on again.
 - `DeletePriceAlert`: deletes an alert for good.
+- `CheckPriceAlerts`: a run of `check_price_alerts`. It reads the alerts reached, leaves those of whoever
+  is not on Pro waiting, and takes the others 100 at a time: it marks them as fired, then sends the
+  notice of each that it marked. An alert is marked first, so that no failure tells anybody twice: a
+  notice that fails is lost, and counted by its code. It begins no batch once its caller says to stop,
+  nor after one of which no notice was sent and one failed: what is left still waits, and the next run
+  finds it (BAR-57 plan R6, R8 to R10).
 - `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
   `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
   and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
@@ -216,6 +222,11 @@ for whole.
   decides with `watchlist::may_add`, and `edit` and `delete`.
 - `PriceAlertStore`: `list`, `find`, `create`, which decides with `price_alert::may_add`, `turn_on`, which
   decides with `price_alert::may_wait`, and `delete`. Both count under one lock of the person's.
+- `ReachedAlertStore`: `reached`, the waiting alerts that a minute bar reached since they were turned on,
+  in one query; `fire`, which marks those that still wait since the same moment and answers which, in
+  one step that waits for no other.
+- `TrackerPlans`: whose plan has the alerts, in one query, and `AlertNotices`, which sends the notices.
+  Billing and settings know; `apps/ingest/src/price_alerts.rs` bridges them.
 - `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose
   quote is of after a time, in one query; `replace`, the ranking in place of the last one, and as its
   hour's when that has none, in one step that no other replacement crosses, answering the last top;
@@ -247,7 +258,7 @@ two agree; with `sample`, an instrument under a new id, `alias`, a name of one, 
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
 stars over it, `FakeWatchlists` each person's lists. `FakePriceAlerts` holds the alerts, and its
-`fire` marks one as the job does. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
+`fire` marks one as the job does. `FakeReachedAlerts`, `FakeTrackerPlans` and `FakeAlertNotices` are those of the job, with `reached_alert`. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
 `sample_headline` makes them. `FakeMarkets` is the `TrendStore` too, over what it holds, with
 `FakeHeadlineCounts` and `FakeTrendPublisher` for a run. Each has an `Outage`, `FakeMarkets` that of its catalog.
 
@@ -336,6 +347,9 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
 - `PriceAlert`: its instrument, its `AlertLevel`, a price and an `AlertDirection`, and when it fired, which
   gives its `AlertState`. `price_alert::judge` says the direction from a `QuotedInstrument`.
   `WAITING_ALERT_LIMIT` is 50 and `ALERT_LIMIT` 200.
+- `ReachedAlert`, an alert reached and what its notice says, and `AlertNotice`, that notice in Spanish and
+  in English: the instrument's name, the alert's price and its currency, the number as each language
+  writes it. `LOOKED_BACK_MINUTES`, 1,000, is how far back a run reads the minute bars.
 - `claim`: the kernel's, with `may_be_new`, for the records the app names (ADR-0056).
 
 ## Errors
