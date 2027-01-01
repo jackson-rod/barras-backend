@@ -469,8 +469,10 @@ fn the_jobs_that_ask_expo_are_registered_once_it_is_configured_alone() {
         let output = serving.binary.terminate(PATIENCE);
 
         let metrics = text(metrics.bytes());
-        let series = r#"ingest_job_runs_total{job="read_push_receipts",outcome="succeeded"}"#;
-        assert_eq!(metrics.contains(series), asks, "{metrics}");
+        for job in ["check_price_alerts", "read_push_receipts"] {
+            let series = format!(r#"ingest_job_runs_total{{job="{job}",outcome="succeeded"}}"#);
+            assert_eq!(metrics.contains(&series), asks, "{series}: {metrics}");
+        }
         assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
         assert!(!text(&output.stdout).contains("robot-token"));
     }

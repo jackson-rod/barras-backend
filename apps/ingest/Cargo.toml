@@ -37,6 +37,8 @@ barras-news.workspace = true
 # The use cases that delete the push tokens of the sessions ended and that read the receipts, which
 # their jobs call, and that send a notification, which `notify` and the price alerts' job call.
 barras-settings.workspace = true
+# The notices of the price alerts, sent a few at once.
+futures-util = { workspace = true, features = ["alloc"] }
 # The system clock the runner, the rates' use cases and the snapshots' job read the time through,
 # and the day in Bogotá.
 barras-kernel.workspace = true

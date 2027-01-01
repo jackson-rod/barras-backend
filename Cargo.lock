@@ -679,6 +679,7 @@ dependencies = [
  "barras-settings",
  "barras-testkit",
  "criterion",
+ "futures-util",
  "serde_json",
  "time",
  "tokio",

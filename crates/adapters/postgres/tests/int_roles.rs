@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use barras_adapter_postgres::{
     CapitalDraftRepository, CapitalRepetitionRepository, CapitalSnapshotRepository, DatabaseUrl,
-    DeletionRepository, DeviceTokenRepository, NoticeRepository, Pools, PushTicketRepository,
-    RemovalRepository, SubscriptionRepository, migrate,
+    DeletionRepository, DeviceTokenRepository, MarketsReachedAlertRepository, NoticeRepository,
+    Pools, PushTicketRepository, RemovalRepository, SubscriptionRepository, migrate,
 };
 use barras_billing::application::{
     CustomerReader, PruneNotices, RemoveCustomers, RemoveCustomersInput, RenewSubscriptions,
@@ -42,6 +42,7 @@ use barras_capital::ports::{DraftStore, SnapshotStore};
 use barras_identity::domain::session::SessionLifetimes;
 use barras_identity::ports::{Purge, PurgeStore};
 use barras_kernel::{FixedClock, UserId};
+use barras_markets::ports::ReachedAlertStore;
 use barras_settings::ports::{DeviceTokenStore, PushTicketStore};
 use barras_testkit::{PostgresContainer, repository_file};
 use sqlx::{Connection, PgConnection};
@@ -617,12 +618,21 @@ async fn barras_ingest_marks_an_alert_as_fired_and_changes_nothing_else_of_one()
     // A deploy between two runs takes nothing from the job.
     staged.roles();
 
-    let fire = "UPDATE barras.price_alerts SET state = 'fired', fired_at = now() \
-                WHERE id IN (SELECT id FROM barras.price_alerts \
-                             WHERE state = 'waiting' AND turned_on_at <= now() \
-                             FOR UPDATE SKIP LOCKED)";
+    staged.container.psql(
+        "INSERT INTO barras.market_bars \
+             (instrument_id, interval, starts_at, open, high, low, close, volume) \
+         SELECT instrument_id, '1m', date_trunc('minute', now()) + interval '1 minute', \
+                90000, 90000, 90000, 90000, 1 \
+         FROM barras.price_alerts",
+    );
+    let pools = staged.pools_as("barras_ingest");
+    let alerts = MarketsReachedAlertRepository::new(&pools);
+    let now = OffsetDateTime::now_utc() + Duration::from_secs(180);
 
-    assert_eq!(running(&mut ingest, fire).await, None);
+    let reached = alerts.reached(now).await.unwrap();
+    let plans = SubscriptionRepository::for_a_job(&pools);
+    plans.readings(&[reached[0].user]).await.unwrap();
+    assert_eq!(alerts.fire(&reached, now).await.unwrap().len(), 1);
     assert_eq!(staged.count("price_alerts WHERE state = 'fired'"), "1");
 }
 

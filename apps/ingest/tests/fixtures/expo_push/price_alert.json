@@ -1,0 +1,30 @@
+{
+  "origin": "Written by hand on 2027-01-01 from the documentation of Expo's push service, https://docs.expo.dev/push-notifications/sending-notifications/, with the notice of a price alert (BAR-57 plan R10): the token and the id are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer e2e-alerts-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[e2e-a]",
+            "title": "Alerta de precio",
+            "body": "Bitcoin llegó a 100.000 USD."
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "sent_tickets.json"
+      }
+    }
+  ]
+}
