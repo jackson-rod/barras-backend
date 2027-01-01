@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.watchlist_items WHERE watchlist_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c9941da8c54c9efcdb5fe0b767aa0e7e27672cca310a2f7a07550fc04cd2df32"
+}

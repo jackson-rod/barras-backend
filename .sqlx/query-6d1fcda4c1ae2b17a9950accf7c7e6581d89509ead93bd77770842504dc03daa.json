@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO barras.watchlist_items (watchlist_id, position, instrument_id) SELECT $1, chosen.position, instrument.id FROM unnest($2::uuid[]) WITH ORDINALITY AS chosen (id, position) JOIN barras.instruments AS instrument ON instrument.id = chosen.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6d1fcda4c1ae2b17a9950accf7c7e6581d89509ead93bd77770842504dc03daa"
+}

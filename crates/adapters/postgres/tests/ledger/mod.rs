@@ -14,7 +14,7 @@ use barras_capital::domain::name::Name;
 use barras_capital::ports::AccountStore;
 use barras_capital::testing::account_attempt;
 use barras_kernel::{AppError, Currency, UserId};
-use barras_testkit::PostgresContainer;
+use barras_testkit::{PostgresContainer, closed_port};
 use rust_decimal::Decimal;
 use sqlx::{Connection, PgConnection};
 use time::{Duration, OffsetDateTime};
@@ -38,6 +38,13 @@ impl Ledger {
             pools,
             container,
         }
+    }
+
+    /// Pools whose read one reaches nothing, for a store that must read where it writes.
+    pub fn primary_alone(&self) -> Pools {
+        let primary = DatabaseUrl::parse(self.container.url()).unwrap();
+        let connections = NonZeroU32::new(10).unwrap();
+        Pools::new("barras-api", &primary, &out_of_reach(), connections)
     }
 
     pub async fn connect(&self) -> PgConnection {
@@ -138,6 +145,12 @@ impl Ledger {
     }
 }
 
+/// A URL at which no database answers.
+pub fn out_of_reach() -> DatabaseUrl {
+    let port = closed_port();
+    DatabaseUrl::parse(&format!("postgres://barras:secret@127.0.0.1:{port}/barras")).unwrap()
+}
+
 /// Adds up what is stored of every account and compares: each balance is its opening one plus all
 /// that moved it, and an account that something moved has an opening one.
 pub async fn assert_adds_up(connection: &mut PgConnection) {
@@ -187,6 +200,15 @@ impl Held {
     pub async fn person(ledger: &Ledger, user: UserId) -> Self {
         let statement = "SELECT FROM barras.users WHERE id = ANY($1) FOR UPDATE";
         Self::on(ledger, statement, &[user.as_uuid()]).await
+    }
+
+    /// The lock under which the person's records of `namespace` are counted, its key in hexadecimal.
+    pub async fn count(ledger: &Ledger, namespace: &str, user: UserId) -> Self {
+        let statement = format!(
+            "SELECT pg_advisory_xact_lock('x{namespace}'::bit(32)::int, \
+                 ('x' || right(id::text, 8))::bit(32)::int) FROM unnest($1) AS id"
+        );
+        Self::on(ledger, &statement, &[user.as_uuid()]).await
     }
 
     pub async fn run(&mut self, statement: &str, ids: &[Uuid]) {

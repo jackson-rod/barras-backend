@@ -22,7 +22,8 @@
 //! ([`ObservationRepository`]) and rates of the banks ([`BankRateRepository`]); markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
 //! bars ([`MarketsBarRepository`]), the reads of Mercados over the three
-//! ([`MarketsMarketRepository`]) and each person's favourites ([`MarketsFavoriteRepository`]); and
+//! ([`MarketsMarketRepository`]), each person's favourites ([`MarketsFavoriteRepository`]) and
+//! lists ([`MarketsWatchlistRepository`]); and
 //! news' headlines ([`HeadlineRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
@@ -77,6 +78,7 @@ pub use ingest::{
 pub use markets::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
     MarketsMarketRepository, MarketsQuoteRepository, MarketsTrendRepository,
+    MarketsWatchlistRepository,
 };
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use news::HeadlineRepository;

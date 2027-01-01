@@ -1,10 +1,11 @@
 //! The markets module's persistence, behind the ports the module declares for it: the catalog of
 //! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, the bars, in
-//! `barras.market_bars`, and each person's favourites, in `barras.favorites`. Only the migrations write the catalog, so no write of a caller ever
+//! `barras.market_bars`, and each person's favourites, in `barras.favorites`, and lists, in
+//! `barras.watchlists` and `barras.watchlist_items`. Only the migrations write the catalog, so no write of a caller ever
 //! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
 //! bars are written, and what is stored of the bars read back, on the primary (BAR-34 plan S1).
 //! Mercados reads the three together on the read pool (BAR-36 plan, Shapes), and
-//! the favourites with them on the primary, which a person reads right after starring. The trends, in
+//! the favourites and the lists with them on the primary, which a person reads right after a write. The trends, in
 //! `barras.trends` and `barras.trend_history`, are made and written on the primary, and read on the
 //! read pool.
 //!
@@ -17,12 +18,14 @@ mod instrument_repository;
 mod market_repository;
 mod quote_repository;
 mod trend_repository;
+mod watchlist_repository;
 
 use std::fmt;
 
 use barras_markets::domain::errors::MarketsError;
 
 use crate::DatabaseUnavailable;
+use crate::claims::{self, ClaimsError};
 
 pub use bar_repository::MarketsBarRepository;
 pub use favorite_repository::MarketsFavoriteRepository;
@@ -30,6 +33,7 @@ pub use instrument_repository::MarketsInstrumentRepository;
 pub use market_repository::MarketsMarketRepository;
 pub use quote_repository::MarketsQuoteRepository;
 pub use trend_repository::MarketsTrendRepository;
+pub use watchlist_repository::MarketsWatchlistRepository;
 
 /// Why a markets table could not answer: the cause of `MarketsError::Unavailable`.
 #[derive(Debug)]
@@ -58,6 +62,21 @@ impl From<StoreError> for MarketsError {
     }
 }
 
+impl From<ClaimsError> for MarketsError {
+    fn from(error: ClaimsError) -> Self {
+        match error {
+            ClaimsError::Refused(refusal) => refusal.into(),
+            ClaimsError::Database(cause) => StoreError::Database(cause).into(),
+            ClaimsError::Unreadable => unreadable(claims::TABLE),
+        }
+    }
+}
+
+/// The answer to a row of `table` that its domain type refuses.
+fn unreadable(table: &'static str) -> MarketsError {
+    StoreError::Unreadable { table }.into()
+}
+
 /// The answer to a statement that failed: what the database said, never its text.
 fn database(error: sqlx::Error) -> MarketsError {
     StoreError::Database(DatabaseUnavailable::from(&error)).into()
@@ -66,6 +85,7 @@ fn database(error: sqlx::Error) -> MarketsError {
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
+    use barras_kernel::claim::ClaimError;
 
     use super::*;
 
@@ -90,6 +110,27 @@ mod tests {
             let cause = std::error::Error::source(&error).map(ToString::to_string);
             assert_eq!(cause.as_deref(), Some(sentence));
         }
+    }
+
+    #[test]
+    fn a_claim_that_failed_is_unavailable_and_an_id_refused_keeps_its_code() {
+        for (error, cause) in [
+            (
+                ClaimsError::Database(DatabaseUnavailable::PoolClosed),
+                "cannot use the markets tables: the pool is closed",
+            ),
+            (
+                ClaimsError::Unreadable,
+                "a row of barras.record_claims cannot be read",
+            ),
+        ] {
+            let error = MarketsError::from(error);
+            assert_eq!(error.code(), MarketsError::UNAVAILABLE);
+            let source = std::error::Error::source(&error).map(ToString::to_string);
+            assert_eq!(source.as_deref(), Some(cause));
+        }
+        let refused = MarketsError::from(ClaimsError::Refused(ClaimError::Taken));
+        assert_eq!(refused.code(), MarketsError::RECORD_ID_TAKEN);
     }
 
     #[test]
