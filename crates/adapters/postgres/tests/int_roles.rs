@@ -7,7 +7,8 @@
 //! repeats every month, and of the transactions and the claims reads only what counts a person's, and
 //! changes and deletes none; it moves a repetition's next day and an account's balance on, and
 //! neither makes nor deletes one of either (BAR-115 plan R10); it reads the price alerts and marks one
-//! as fired, and changes nothing else of one (BAR-57 plan R9); a purge as
+//! as fired, and changes nothing else of one (BAR-57 plan R9), and the tickets of the notifications sent are its
+//! alone (R11); a purge as
 //! `barras_ingest` deletes a person whole, since Postgres runs a cascade with the rights of the
 //! table's owner; the snapshots' `record`, whose `FOR KEY SHARE` asks for
 //! `UPDATE` on `barras.users`, still writes; and neither `barras_api` nor `barras_ingest` writes
@@ -21,11 +22,12 @@
 use std::fs;
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::Duration;
 
 use barras_adapter_postgres::{
     CapitalDraftRepository, CapitalRepetitionRepository, CapitalSnapshotRepository, DatabaseUrl,
-    DeletionRepository, NoticeRepository, Pools, RemovalRepository, SubscriptionRepository,
-    migrate,
+    DeletionRepository, DeviceTokenRepository, NoticeRepository, Pools, PushTicketRepository,
+    RemovalRepository, SubscriptionRepository, migrate,
 };
 use barras_billing::application::{
     CustomerReader, PruneNotices, RemoveCustomers, RemoveCustomersInput, RenewSubscriptions,
@@ -37,8 +39,10 @@ use barras_billing::ports::{Kept, NoticeStore, RemovalStore, SubscriptionStore};
 use barras_billing::testing::{Fakes, at_hour, customer_id, subscription};
 use barras_capital::application::{RecordRepetitions, RecordedRepetitions};
 use barras_capital::ports::{DraftStore, SnapshotStore};
+use barras_identity::domain::session::SessionLifetimes;
 use barras_identity::ports::{Purge, PurgeStore};
 use barras_kernel::{FixedClock, UserId};
+use barras_settings::ports::{DeviceTokenStore, PushTicketStore};
 use barras_testkit::{PostgresContainer, repository_file};
 use sqlx::{Connection, PgConnection};
 use time::OffsetDateTime;
@@ -182,7 +186,7 @@ impl Staged {
     }
 
     /// Ana, stored by the superuser in every table a deletion reaches through its cascade that
-    /// `barras_ingest` may not read: a session with a refresh token, a passkey, a favourite, a
+    /// `barras_ingest` may not read: a session with a refresh token, a push token and a notification sent, a passkey, a favourite, a
     /// category of her own, her consents, a bank account of 1,000 pesos and an income in it, a draft
     /// read 31 days ago, a transfer
     /// to another, a repetition under her own category whose day was yesterday, an archived investment with the movement that emptied it, a goal with a contribution in the bank account, and the claim of the income; her
@@ -195,6 +199,10 @@ impl Staged {
                  SELECT '{ANA}', id, now() - interval '1 year' FROM barras.consent_versions; \
              INSERT INTO barras.sessions (id, user_id, created_at, last_used_at) \
                  VALUES (uuidv7(), '{ANA}', now(), now()); \
+             INSERT INTO barras.device_tokens (session_id, user_id, token, updated_at) \
+                 SELECT id, '{ANA}', 'ExponentPushToken[ana]', now() FROM barras.sessions; \
+             INSERT INTO barras.push_tickets (id, session_id, sent_at) \
+                 SELECT 'ana-ticket', id, now() FROM barras.sessions; \
              INSERT INTO barras.refresh_tokens (sha256, session_id, created_at) \
                  SELECT sha256('ana token'::bytea), id, now() FROM barras.sessions; \
              INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
@@ -414,6 +422,8 @@ async fn a_purge_as_barras_ingest_deletes_a_person_with_passkeys_and_refresh_tok
         "sessions",
         "refresh_tokens",
         "passkeys",
+        "device_tokens",
+        "push_tickets",
         "favorites",
         "watchlists",
         "watchlist_items",
@@ -614,6 +624,28 @@ async fn barras_ingest_marks_an_alert_as_fired_and_changes_nothing_else_of_one()
 
     assert_eq!(running(&mut ingest, fire).await, None);
     assert_eq!(staged.count("price_alerts WHERE state = 'fired'"), "1");
+}
+
+#[tokio::test]
+async fn the_tickets_of_the_notifications_are_barras_ingest_s_alone_and_none_is_changed() {
+    let staged = Staged::start().await;
+    staged.ana();
+    let mut api = staged.connect_as("barras_api").await;
+    let read = reading(&mut api, "push_tickets").await;
+    assert_eq!(read.as_deref(), Some(REFUSED));
+    assert_eq!(staged.changed_by_ingest("push_tickets"), "");
+
+    let pools = staged.pools_as("barras_ingest");
+    let tickets = PushTicketRepository::new(&pools);
+    let tokens = DeviceTokenRepository::new(&pools, SessionLifetimes::STANDARD);
+    let now = OffsetDateTime::now_utc() + Duration::from_secs(60);
+    let anas = tickets.due(now, None, 9).await.unwrap();
+    assert_eq!(tokens.forget_unchanged(&anas).await.unwrap(), 1);
+    tickets.forget(&anas).await.unwrap();
+    assert_eq!(staged.count("push_tickets"), "0");
+    tickets.keep(&anas).await.unwrap();
+    assert_eq!(staged.count("push_tickets"), "1");
+    assert_eq!(tickets.prune(now).await.unwrap(), 1);
 }
 
 // The state a deploy finds before the migrations of BAR-115, and before the one that brought the

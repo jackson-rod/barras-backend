@@ -18,6 +18,7 @@ pub mod onboarding;
 pub mod picks;
 pub mod plan_choice;
 pub mod progress;
+pub mod push_ticket;
 pub mod push_token;
 pub mod settings;
 pub mod step;

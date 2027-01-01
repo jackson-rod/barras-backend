@@ -144,6 +144,11 @@ async fn a_notification_sent_prints_its_counts_and_names_no_token_nor_the_person
         database.psql("SELECT token FROM barras.device_tokens"),
         PUSH_TOKEN
     );
+    // Its receipt is read later, by the service's own id.
+    assert_eq!(
+        database.psql("SELECT id, session_id FROM barras.push_tickets"),
+        "0193f6a0-0000-7000-8000-0000000000e2|01900000-0000-7000-8000-0000000000a1"
+    );
     // The service is dropped as the test ends: had the notification not been asked for once,
     // with the token's bearer and the Spanish text, the test fails there.
 }

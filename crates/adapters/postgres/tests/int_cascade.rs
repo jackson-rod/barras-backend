@@ -145,6 +145,7 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.record_claims",
         "barras.notification_preferences",
         "barras.device_tokens",
+        "barras.push_tickets",
         "barras.favorites",
         "barras.billing_customers",
         "barras.subscriptions",

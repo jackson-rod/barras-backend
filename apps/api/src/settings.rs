@@ -28,6 +28,7 @@ use barras_settings::domain::language::Language;
 use barras_settings::domain::notification_kind::NotificationKind;
 use barras_settings::domain::onboarding::Onboarding;
 use barras_settings::domain::progress::Progress;
+use barras_settings::domain::push_ticket::PushTicket;
 use barras_settings::domain::push_token::PushToken;
 use barras_settings::domain::settings::Settings;
 use barras_settings::domain::step::StepAnswer;
@@ -320,6 +321,10 @@ impl DeviceTokenStore for Unwired {
     }
 
     async fn forget_tokens(&self, _tokens: &[PushToken]) -> Result<u64, SettingsError> {
+        Err(unavailable())
+    }
+
+    async fn forget_unchanged(&self, _tickets: &[PushTicket]) -> Result<u64, SettingsError> {
         Err(unavailable())
     }
 

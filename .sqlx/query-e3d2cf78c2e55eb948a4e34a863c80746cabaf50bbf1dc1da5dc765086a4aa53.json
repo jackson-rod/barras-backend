@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.push_tickets WHERE id = ANY($1::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3d2cf78c2e55eb948a4e34a863c80746cabaf50bbf1dc1da5dc765086a4aa53"
+}

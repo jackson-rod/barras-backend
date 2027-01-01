@@ -13,10 +13,12 @@ use barras_kernel::{SessionId, UserId};
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::language::Language;
 use barras_settings::domain::notification_kind::NotificationKind;
+use barras_settings::domain::push_ticket::PushTicket;
 use barras_settings::domain::push_token::PushToken;
-use barras_settings::ports::{DeviceTokenStore, Targets};
+use barras_settings::ports::{DeviceTokenStore, SessionToken, Targets};
 use sqlx::PgPool;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::{StoreError, database};
 use crate::Pools;
@@ -146,7 +148,8 @@ impl DeviceTokenStore for DeviceTokenRepository {
         now: OffsetDateTime,
     ) -> Result<Targets, SettingsError> {
         let live = self.lifetimes.live_after(now);
-        // One row for any person: each scalar subquery answers null when it finds none. A session
+        // One row for any person: each scalar subquery answers null when it finds none, and an
+        // aggregate without groups one row, its two arrays in the same order. A session
         // is live when it is not revoked and started and was last used strictly after the bounds,
         // the condition `prune` negates.
         let row = sqlx::query_as!(
@@ -155,14 +158,14 @@ impl DeviceTokenStore for DeviceTokenRepository {
                      WHERE n.user_id = $1 AND n.kind = $2) AS \"choice?\",
                     (SELECT u.language FROM barras.user_settings u
                      WHERE u.user_id = $1) AS \"language?\",
-                    ARRAY(SELECT d.token
-                          FROM barras.device_tokens d
-                          JOIN barras.sessions s ON s.id = d.session_id
-                          WHERE d.user_id = $1
-                            AND s.revoked_at IS NULL
-                            AND s.created_at > $3
-                            AND s.last_used_at > $4
-                          ORDER BY d.session_id) AS \"tokens!\"",
+                    coalesce(array_agg(d.session_id ORDER BY d.session_id), '{}') AS \"sessions!\",
+                    coalesce(array_agg(d.token ORDER BY d.session_id), '{}') AS \"tokens!\"
+             FROM barras.device_tokens d
+             JOIN barras.sessions s ON s.id = d.session_id
+             WHERE d.user_id = $1
+               AND s.revoked_at IS NULL
+               AND s.created_at > $3
+               AND s.last_used_at > $4",
             user.as_uuid(),
             kind.code(),
             live.created_at,
@@ -179,6 +182,31 @@ impl DeviceTokenStore for DeviceTokenRepository {
         let deleted = sqlx::query!(
             "DELETE FROM barras.device_tokens WHERE token = ANY($1::text[])",
             &tokens as &[&str],
+        )
+        .execute(&self.primary)
+        .await
+        .map_err(database)?
+        .rows_affected();
+        Ok(deleted)
+    }
+
+    async fn forget_unchanged(&self, tickets: &[PushTicket]) -> Result<u64, SettingsError> {
+        let (sessions, times): (Vec<Uuid>, Vec<OffsetDateTime>) = tickets
+            .iter()
+            .map(|ticket| (ticket.session.as_uuid(), ticket.sent_at))
+            .unzip();
+        let deleted = sqlx::query!(
+            "WITH stale AS (
+                 SELECT d.session_id
+                 FROM barras.device_tokens d
+                 JOIN UNNEST($1::uuid[], $2::timestamptz[]) AS sent (session_id, sent_at)
+                     ON sent.session_id = d.session_id
+                 WHERE d.updated_at <= sent.sent_at
+                 FOR UPDATE OF d SKIP LOCKED
+             )
+             DELETE FROM barras.device_tokens d USING stale WHERE d.session_id = stale.session_id",
+            &sessions,
+            &times,
         )
         .execute(&self.primary)
         .await
@@ -214,6 +242,8 @@ impl DeviceTokenStore for DeviceTokenRepository {
 struct TargetsRow {
     choice: Option<bool>,
     language: Option<String>,
+    sessions: Vec<Uuid>,
+    /// The token of each of the sessions, in their order.
     tokens: Vec<String>,
 }
 
@@ -222,10 +252,15 @@ impl From<Targets> for TargetsRow {
         Self {
             choice: targets.choice,
             language: targets.language.map(|language| language.code().to_owned()),
+            sessions: targets
+                .tokens
+                .iter()
+                .map(|target| target.session.as_uuid())
+                .collect(),
             tokens: targets
                 .tokens
                 .iter()
-                .map(|token| token.as_str().to_owned())
+                .map(|target| target.token.as_str().to_owned())
                 .collect(),
         }
     }
@@ -244,9 +279,15 @@ impl TryFrom<TargetsRow> for Targets {
                 .transpose()
                 .map_err(|_| StoreError::Unreadable { table: SETTINGS })?,
             tokens: row
-                .tokens
-                .iter()
-                .map(|token| PushToken::new(token))
+                .sessions
+                .into_iter()
+                .zip(&row.tokens)
+                .map(|(session, token)| {
+                    PushToken::new(token).map(|token| SessionToken {
+                        session: SessionId::from_uuid(session),
+                        token,
+                    })
+                })
                 .collect::<Result<_, _>>()
                 .map_err(|_| StoreError::Unreadable { table: TABLE })?,
         })
@@ -264,11 +305,20 @@ mod tests {
         PushToken::new(&format!("ExponentPushToken[token-{n}]")).unwrap()
     }
 
+    fn session(n: u8) -> SessionId {
+        SessionId::from_uuid(Uuid::from_u128(u128::from(n)))
+    }
+
     fn every_target() -> Targets {
         Targets {
             choice: Some(false),
             language: Some(Language::En),
-            tokens: vec![token(1), token(2)],
+            tokens: [1, 2]
+                .map(|n| SessionToken {
+                    session: session(n),
+                    token: token(n),
+                })
+                .to_vec(),
         }
     }
 
@@ -293,6 +343,7 @@ mod tests {
             row.tokens,
             ["ExponentPushToken[token-1]", "ExponentPushToken[token-2]"]
         );
+        assert_eq!(row.sessions, [1, 2].map(|n| session(n).as_uuid()));
         assert_eq!(Targets::try_from(row).unwrap(), every_target());
     }
 
@@ -300,7 +351,7 @@ mod tests {
     fn a_person_with_nothing_round_trips_through_a_row_of_nulls() {
         let row = TargetsRow::from(Targets::default());
         assert_eq!((row.choice, row.language.as_deref()), (None, None));
-        assert!(row.tokens.is_empty());
+        assert!(row.sessions.is_empty() && row.tokens.is_empty());
         assert_eq!(Targets::try_from(row).unwrap(), Targets::default());
     }
 

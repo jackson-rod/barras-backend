@@ -39,6 +39,7 @@ pub mod news;
 mod notify;
 mod pruning;
 pub mod purge;
+pub mod push_receipts;
 pub mod quote_publisher;
 pub mod rates;
 pub mod repetitions;
@@ -69,8 +70,8 @@ use barras_adapter_postgres::{
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
-    ElEspectadorProvider, OecdProvider, ProviderMetrics, RevenueCat, SmtpMailer, SmtpSettings,
-    SourceUrl, StreamSettings, UserAgent,
+    ElEspectadorProvider, ExpoPushSender, OecdProvider, ProviderMetrics, RevenueCat, SmtpMailer,
+    SmtpSettings, SourceUrl, StreamSettings, UserAgent,
 };
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
@@ -87,6 +88,7 @@ use crate::market_source::BitstampSource;
 use crate::news::ElEspectadorNews;
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
+use crate::push_receipts::ReadReceipts;
 use crate::quote_publisher::ValkeyQuotePublisher;
 use crate::repetitions::RecordRepetitions;
 use crate::snapshots::CapitalSnapshots;
@@ -98,7 +100,7 @@ use crate::trends::TrendScores;
 
 pub use config::{
     ApiUrlValue, BillingConfig, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource,
-    SmtpUrlValue, SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
+    PushConfig, SmtpUrlValue, SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
 };
 pub use notify::NotifyConfig;
 
@@ -320,6 +322,23 @@ fn binary_work(
             )));
         }
         None => tracing::info!("billing is off: RevenueCat is not configured"),
+    }
+    match &config.push {
+        Some(push) => {
+            let receipts = ExpoPushSender::new(
+                push.url.get(),
+                push.access_token.expose().clone(),
+                &user_agent,
+                ClientSettings::default(),
+                &provider_metrics,
+            )?;
+            jobs.push(Arc::new(ReadReceipts::new(
+                pools,
+                Arc::new(receipts),
+                Arc::new(SystemClock),
+            )));
+        }
+        None => tracing::info!("push notifications are off: Expo is not configured"),
     }
     let trends = Arc::new(MarketsTrendRepository::new(pools));
     let headlines = Arc::new(HeadlineRepository::new(pools));

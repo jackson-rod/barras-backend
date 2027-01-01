@@ -1,0 +1,18 @@
+{
+  "data": {
+    "0193f6a0-0000-7000-8000-000000000001": {
+      "status": "error",
+      "message": "\"ExponentPushToken[e2e-1]\" is not a registered push notification recipient",
+      "details": {
+        "error": "DeviceNotRegistered"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000002": {
+      "status": "error",
+      "message": "Too many messages to \"ExponentPushToken[e2e-2]\"",
+      "details": {
+        "error": "MessageRateExceeded"
+      }
+    }
+  }
+}

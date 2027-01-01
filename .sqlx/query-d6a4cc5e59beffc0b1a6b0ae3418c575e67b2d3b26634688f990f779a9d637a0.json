@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM barras.push_tickets WHERE sent_at <= $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6a4cc5e59beffc0b1a6b0ae3418c575e67b2d3b26634688f990f779a9d637a0"
+}

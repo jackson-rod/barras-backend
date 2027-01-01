@@ -22,14 +22,15 @@ use time::OffsetDateTime;
 /// each of the 13 categories everyone has and one on each of the 200), 100,000 transactions spread
 /// over the accounts and the categories, half in categories of their own, the 50 repetitions they may
 /// have, 100,000 transfers between the accounts, the 1,000 goals they ever make and the 10,000
-/// contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each with a push token and a month of
-/// rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
+/// contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each with
+/// a push token, 200 notifications whose receipt is still to be read, one for each alert, and a month
+/// of rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
 /// the id of every record they made: 1,200,000 movements, transactions and transfers, 200 accounts,
 /// 200 investments, 1,000 goals, 10,000 contributions, 10 lists and 200 price alerts; and those of the 100,000 records they may
 /// have deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their
 /// accounts and categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 29] = [
+const LARGEST: [&str; 30] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -152,6 +153,9 @@ const LARGEST: [&str; 29] = [
     "INSERT INTO barras.device_tokens (session_id, user_id, token, updated_at) \
      SELECT id, $1, 'ExponentPushToken[' || id || ']', now() \
      FROM barras.sessions WHERE user_id = $1",
+    "INSERT INTO barras.push_tickets (id, session_id, sent_at) \
+     SELECT id || ' ' || n, id, now() FROM barras.sessions, generate_series(1, 200) AS n \
+     WHERE user_id = $1",
     // Each token is replaced by the next of its session, the last by none, as a refresh writes
     // them: a chain never leaves its session, so that the cascade deletes it whole.
     "INSERT INTO barras.refresh_tokens (sha256, session_id, created_at, replaced_at, replaced_by) \
@@ -214,7 +218,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 27] = [
+const ROWS: [&str; 28] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -229,6 +233,7 @@ const ROWS: [&str; 27] = [
     "SELECT count(*) FROM barras.capital_snapshots",
     "SELECT count(*) FROM barras.notification_preferences",
     "SELECT count(*) FROM barras.device_tokens",
+    "SELECT count(*) FROM barras.push_tickets",
     "SELECT count(*) FROM barras.favorites",
     "SELECT count(*) FROM barras.categories",
     "SELECT count(*) FROM barras.budgets",
@@ -289,8 +294,9 @@ async fn the_largest_person_is_purged_whole_within_10_seconds() {
     assert_eq!(
         before,
         [
-            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50, 50,
-            200, 428, 100_000, 50, 100_000, 1_311_610, 100_000, 1_000, 10_000, 10, 500, 200
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50,
+            10_000, 50, 200, 428, 100_000, 50, 100_000, 1_311_610, 100_000, 1_000, 10_000, 10, 500,
+            200
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -320,7 +326,7 @@ async fn the_largest_person_is_purged_whole_within_10_seconds() {
         after,
         [
             10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0
+            0, 0, 0, 0, 0, 0
         ]
     );
 }

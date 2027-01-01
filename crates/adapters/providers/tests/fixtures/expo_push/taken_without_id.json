@@ -1,0 +1,35 @@
+{
+  "origin": "Written by hand on 2027-01-01: two messages taken, one without an id and one whose id is none, which no document foresees (BAR-57 plan R11). The tokens are made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[test-device-1]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          },
+          {
+            "to": "ExponentPushToken[test-device-2]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "taken_without_id_tickets.json"
+      }
+    }
+  ]
+}

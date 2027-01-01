@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use barras_kernel::{Clock, UserId};
 use thiserror::Error;
+use time::OffsetDateTime;
 
 use crate::domain::delivery::{Delivery, PushRefusal, SendOutcome};
 use crate::domain::errors::SettingsError;
 use crate::domain::notification::NotificationTexts;
 use crate::domain::notification_kind::NotificationKind;
 use crate::domain::notifications::Notifications;
+use crate::domain::push_ticket::PushTicket;
 use crate::domain::push_token::PushToken;
-use crate::ports::{DeviceTokenStore, PushMessage, PushSender};
+use crate::ports::{DeviceTokenStore, PushMessage, PushSender, PushTicketStore, SessionToken};
 
 /// The person, the kind of the notification, and its text in each language.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,8 @@ pub struct SendNotificationInput {
 pub struct SendNotification {
     pub tokens: Arc<dyn DeviceTokenStore>,
     pub sender: Arc<dyn PushSender>,
+    /// Where the messages taken wait for their receipts.
+    pub tickets: Arc<dyn PushTicketStore>,
     pub clock: Arc<dyn Clock>,
 }
 
@@ -36,7 +40,8 @@ impl SendNotification {
         input: SendNotificationInput,
     ) -> Result<SendOutcome, SettingsError> {
         let SendNotificationInput { user, kind, texts } = input;
-        let targets = self.tokens.targets(user, kind, self.clock.now()).await?;
+        let now = self.clock.now();
+        let targets = self.tokens.targets(user, kind, now).await?;
         let choice = targets.choice.map(|on| (kind, on));
         if !Notifications::from_choices(choice).enabled(kind) {
             return Ok(SendOutcome::KindOff);
@@ -47,21 +52,34 @@ impl SendNotification {
         let notification = texts.in_language(targets.language);
         let messages: Vec<PushMessage> = targets
             .tokens
-            .into_iter()
-            .map(|token| PushMessage {
-                token,
+            .iter()
+            .map(|target| PushMessage {
+                token: target.token.clone(),
                 notification: notification.clone(),
             })
             .collect();
         let deliveries = self.sender.send(&messages).await?;
-        let tally = Tally::of(&messages, &deliveries)?;
+        let tally = Tally::of(&targets.tokens, deliveries, now)?;
         let unregistered = tally.unregistered.len();
         Ok(SendOutcome::Sent {
             taken: tally.taken,
             refused: tally.refused,
             unregistered,
             unregistered_left: self.forget(&tally.unregistered).await,
+            tickets_left: self.keep(&tally.tickets).await,
         })
+    }
+
+    /// Keeps the tickets, in one call, and answers how many could not be. The send stands either way:
+    /// without a receipt, a token the service no longer knows is met by the next send.
+    async fn keep(&self, tickets: &[PushTicket]) -> usize {
+        if tickets.is_empty() {
+            return 0;
+        }
+        match self.tickets.keep(tickets).await {
+            Ok(()) => 0,
+            Err(_) => tickets.len(),
+        }
     }
 
     /// Deletes the tokens the service no longer knows, in one call, and answers how many are left.
@@ -81,30 +99,45 @@ impl SendNotification {
 #[derive(Debug, PartialEq, Eq)]
 struct Tally {
     taken: usize,
+    /// Those of the messages taken, at most one each.
+    tickets: Vec<PushTicket>,
     refused: Vec<PushRefusal>,
     unregistered: Vec<PushToken>,
 }
 
 impl Tally {
-    /// Pairs each message with its delivery. A service that answers a number of deliveries other
-    /// than the messages' cannot be read message by message: it is `PushUnavailable`.
-    fn of(messages: &[PushMessage], deliveries: &[Delivery]) -> Result<Self, SettingsError> {
-        if deliveries.len() != messages.len() {
+    /// Pairs the message to each of `targets`, sent after `sent_at`, with its delivery. A service that
+    /// answers a number of deliveries other than the messages' cannot be read message by message: it
+    /// is `PushUnavailable`.
+    fn of(
+        targets: &[SessionToken],
+        deliveries: Vec<Delivery>,
+        sent_at: OffsetDateTime,
+    ) -> Result<Self, SettingsError> {
+        if deliveries.len() != targets.len() {
             return Err(SettingsError::PushUnavailable(Box::new(Miscounted {
-                sent: messages.len(),
+                sent: targets.len(),
                 answered: deliveries.len(),
             })));
         }
         let mut tally = Self {
             taken: 0,
+            tickets: Vec::new(),
             refused: Vec::new(),
             unregistered: Vec::new(),
         };
-        for (message, delivery) in messages.iter().zip(deliveries) {
+        for (target, delivery) in targets.iter().zip(deliveries) {
             match delivery {
-                Delivery::Taken => tally.taken += 1,
-                Delivery::Refused(refusal) => tally.refused.push(*refusal),
-                Delivery::Unregistered => tally.unregistered.push(message.token.clone()),
+                Delivery::Taken(ticket) => {
+                    tally.taken += 1;
+                    tally.tickets.extend(ticket.map(|id| PushTicket {
+                        id,
+                        session: target.session,
+                        sent_at,
+                    }));
+                }
+                Delivery::Refused(refusal) => tally.refused.push(refusal),
+                Delivery::Unregistered => tally.unregistered.push(target.token.clone()),
             }
         }
         Ok(tally)
@@ -122,17 +155,23 @@ struct Miscounted {
 mod tests {
     use NotificationKind::{Goals, News};
     use async_trait::async_trait;
-    use barras_kernel::AppError;
+    use barras_kernel::{AppError, SessionId};
 
     use super::*;
 
     use crate::domain::language::Language;
     use crate::domain::notification::Notification;
+    use crate::domain::push_ticket::PushTicketId;
     use crate::ports::Targets;
     use crate::testing::Fakes;
 
     fn token(n: u8) -> PushToken {
         PushToken::new(&format!("ExponentPushToken[token-{n}]")).unwrap()
+    }
+
+    /// The session that holds `token(n)`.
+    fn session(n: u8) -> SessionId {
+        SessionId::parse(&format!("01900000-0000-7000-8000-0000000000{n:02}")).unwrap()
     }
 
     fn texts() -> NotificationTexts {
@@ -151,7 +190,13 @@ mod tests {
         Targets {
             choice,
             language,
-            tokens: tokens.iter().copied().map(token).collect(),
+            tokens: tokens
+                .iter()
+                .map(|n| SessionToken {
+                    session: session(*n),
+                    token: token(*n),
+                })
+                .collect(),
         }
     }
 
@@ -186,6 +231,7 @@ mod tests {
             refused,
             unregistered,
             unregistered_left: left,
+            tickets_left: 0,
         }
     }
 
@@ -337,6 +383,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_message_taken_leaves_its_ticket_with_its_session_and_the_time_of_the_send() {
+        let fakes = Fakes::default();
+        let user = person(&fakes, Goals, targets(None, None, &[1, 2, 3, 4]));
+        fakes.push.answer(token(1), Delivery::Unregistered);
+        let refusal = Delivery::Refused(PushRefusal::Other);
+        fakes.push.answer(token(2), refusal);
+        // Taken, though the service gave no id.
+        fakes.push.answer(token(3), Delivery::Taken(None));
+
+        let outcome = send(&fakes, user, Goals).await.unwrap();
+
+        assert_eq!(outcome, sent(2, vec![PushRefusal::Other], 1, 0));
+        let ticket = PushTicket {
+            id: PushTicketId::new("token-4").unwrap(),
+            session: session(4),
+            sent_at: fakes.clock.now(),
+        };
+        assert_eq!(fakes.tickets.kept(), [ticket]);
+    }
+
+    #[tokio::test]
+    async fn tickets_that_cannot_be_kept_are_counted_and_the_send_stands() {
+        let fakes = Fakes::default();
+        let user = person(&fakes, Goals, targets(None, None, &[1, 2]));
+        fakes.tickets.outage.set(true);
+
+        let outcome = send(&fakes, user, Goals).await.unwrap();
+
+        let SendOutcome::Sent {
+            taken,
+            tickets_left,
+            ..
+        } = outcome
+        else {
+            panic!("nothing was sent: {outcome:?}");
+        };
+        assert_eq!((taken, tickets_left), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn a_send_that_takes_nothing_asks_nothing_of_the_tickets() {
+        let fakes = Fakes::default();
+        let user = person(&fakes, Goals, targets(None, None, &[1]));
+        fakes.push.answer(token(1), Delivery::Unregistered);
+        fakes.tickets.outage.set(true);
+
+        let outcome = send(&fakes, user, Goals).await.unwrap();
+
+        assert_eq!(outcome, sent(0, vec![], 1, 0));
+    }
+
+    #[tokio::test]
     async fn the_service_failing_is_push_unavailable_and_forgets_nothing() {
         let fakes = Fakes::default();
         let user = person(&fakes, Goals, targets(None, None, &[1]));
@@ -373,7 +471,7 @@ mod tests {
     #[tokio::test]
     async fn deliveries_that_do_not_match_the_messages_are_push_unavailable() {
         let unregistered = Delivery::Unregistered;
-        for answer in [vec![unregistered], vec![unregistered; 3]] {
+        for answer in [vec![unregistered.clone()], vec![unregistered; 3]] {
             let fakes = Fakes::default();
             let user = person(&fakes, Goals, targets(None, None, &[1, 2]));
             let use_case = SendNotification {

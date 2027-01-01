@@ -1,0 +1,29 @@
+{
+  "origin": "Written by hand on 2027-01-01 from the documentation of Expo's push service, https://docs.expo.dev/push-notifications/sending-notifications/ (BAR-57 plan R11): the ids, the tokens and the texts are made up. The third id has no receipt yet.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/getReceipts",
+        "headers": {
+          "authorization": "Bearer e2e-receipts-robot-token",
+          "content-type": "application/json"
+        },
+        "body": {
+          "ids": [
+            "0193f6a0-0000-7000-8000-000000000001",
+            "0193f6a0-0000-7000-8000-000000000002",
+            "0193f6a0-0000-7000-8000-000000000003"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "receipts_answer.json"
+      }
+    }
+  ]
+}

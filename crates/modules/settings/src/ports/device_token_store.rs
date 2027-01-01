@@ -8,6 +8,7 @@ use time::OffsetDateTime;
 use crate::domain::errors::SettingsError;
 use crate::domain::language::Language;
 use crate::domain::notification_kind::NotificationKind;
+use crate::domain::push_ticket::PushTicket;
 use crate::domain::push_token::PushToken;
 
 /// At most one token per session, and a token held by one session at a time. A token is never
@@ -41,6 +42,11 @@ pub trait DeviceTokenStore: Send + Sync {
     /// answers how many it deleted.
     async fn forget_tokens(&self, tokens: &[PushToken]) -> Result<u64, SettingsError>;
 
+    /// Deletes the token of each ticket's session, unless the session has kept one since the send, in
+    /// one statement, and answers how many it deleted. One that another write holds is passed over:
+    /// that write replaces or deletes it.
+    async fn forget_unchanged(&self, tickets: &[PushTicket]) -> Result<u64, SettingsError>;
+
     /// Deletes the tokens of sessions no longer live at `now`, and answers how many.
     async fn prune(&self, now: OffsetDateTime) -> Result<u64, SettingsError>;
 }
@@ -52,5 +58,12 @@ pub trait DeviceTokenStore: Send + Sync {
 pub struct Targets {
     pub choice: Option<bool>,
     pub language: Option<Language>,
-    pub tokens: Vec<PushToken>,
+    pub tokens: Vec<SessionToken>,
+}
+
+/// The push token of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionToken {
+    pub session: SessionId,
+    pub token: PushToken,
 }
