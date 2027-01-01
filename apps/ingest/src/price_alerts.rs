@@ -97,9 +97,7 @@ impl CheckAlerts {
     async fn once_the_minute_is_written(&self) {
         let now = self.clock.now();
         let ready = now.truncate_to_minute() + AFTER_THE_MINUTE;
-        if now < ready {
-            sleep((ready - now).unsigned_abs()).await;
-        }
+        sleep((ready - now).max(time::Duration::ZERO).unsigned_abs()).await;
     }
 }
 
@@ -127,8 +125,7 @@ impl Job for CheckAlerts {
         if waited.await.is_none() {
             return Err(JobError::new(PRICE_ALERTS_FAILED));
         }
-        let stopped = || cancel.is_cancelled() || began.elapsed() >= LAST_BATCH_AFTER;
-        let report = self.check.execute(&stopped).await;
+        let report = self.check.execute(&|| is_over(&cancel, began)).await;
         // Most minutes reach nothing, and say nothing.
         if report.reached > 0 {
             // Counts and codes alone: whose alerts they were stays out of the logs.
@@ -150,6 +147,11 @@ impl Job for CheckAlerts {
             None => Ok(()),
         }
     }
+}
+
+/// Whether a run begins no other batch: it was cancelled, or is too near the next minute's.
+fn is_over(cancel: &CancellationToken, began: Instant) -> bool {
+    cancel.is_cancelled() || began.elapsed() >= LAST_BATCH_AFTER
 }
 
 /// Markets' `TrackerPlans`, bridged to billing's `GetPlans`.
@@ -337,6 +339,17 @@ mod tests {
             assert_eq!(error.code(), PRICE_ALERTS_FAILED);
             assert_eq!(began.elapsed().as_secs(), waited, "{second}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_batch_begins_from_40_seconds_on_nor_once_cancelled() {
+        let (cancel, began) = (CancellationToken::new(), Instant::now());
+        for (at, over) in [(0, false), (39, false), (40, true), (41, true)] {
+            tokio::time::advance(Duration::from_secs(at) - began.elapsed()).await;
+            assert_eq!(is_over(&cancel, began), over, "{at}");
+        }
+        cancel.cancel();
+        assert!(is_over(&cancel, Instant::now()));
     }
 
     #[tokio::test(start_paused = true)]

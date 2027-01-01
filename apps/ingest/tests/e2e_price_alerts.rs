@@ -160,6 +160,35 @@ async fn a_run_logs_what_it_fired_and_nobody_it_told() {
     assert_says_nobody(&lines);
 }
 
+// A minute that reaches nothing is the common one.
+#[tokio::test]
+async fn a_run_that_finds_nothing_logs_nothing() {
+    let (database, pools) = database().await;
+    database.psql("DELETE FROM barras.price_alerts");
+    let nowhere = format!("http://127.0.0.1:{}", closed_port());
+
+    let (run, lines) = logged(run(&job(&pools, &nowhere))).await;
+
+    run.unwrap();
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_notice_whose_receipt_will_not_be_read_is_sent_and_counted() {
+    let (database, pools) = database().await;
+    database.psql("DROP TABLE barras.push_tickets");
+    let service = RecordedSource::start(format!("{FIXTURES}/price_alert.json")).await;
+
+    let (run, lines) = logged(run(&job(&pools, &service.url()))).await;
+
+    run.unwrap();
+    let fired = json!({"message": "the price alerts reached were fired", "reached": 2,
+                       "without_plan": 1, "fired": 1, "sent": 1, "silent": 0, "left": 0});
+    let untold = json!({"message": "the receipts of notices sent will not be read", "count": 1});
+    assert_eq!(fields(&lines), [&untold, &fired]);
+    assert_says_nobody(&lines);
+}
+
 #[tokio::test]
 async fn while_expo_is_down_a_notice_is_lost_and_counted_by_its_code() {
     let (database, pools) = database().await;

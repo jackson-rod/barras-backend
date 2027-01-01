@@ -4,6 +4,7 @@ paths:
   - "**/src/markets/**"
   - "apps/ingest/src/market_*.rs"
   - "apps/ingest/src/trend*.rs"
+  - "apps/ingest/src/price_alerts.rs"
   - "**/src/bitstamp/**"
   - "**/tests/**/*markets*.rs"
   - "**/tests/**/*trends*.rs"
@@ -12,7 +13,7 @@ paths:
   - "apps/ingest/src/quote_publisher.rs"
   - "apps/ingest/src/pruning.rs"
   - "apps/api/src/{instrument_catalog,market_prices,latest_headlines}.rs"
-  - "**/tests/**/*{favorites,market_data,quotes_and_bars}*.rs"
+  - "**/tests/**/*{favorites,market_data,quotes_and_bars,alerts,tracker}*.rs"
 ---
 
 # Markets and trends
@@ -29,7 +30,7 @@ paths:
   - An alert is reached by the high or the low of a `1m` bar that starts at or after the moment it was turned on, of the last 1,000 minutes: never by `quotes_latest`, which misses what came and went between two runs. One query finds them all, with no sequential scan of `market_bars`; `int_reached_alerts_size` holds it to its time with 100,000 waiting.
   - Whoever is not on Pro keeps the alert waiting. Their plan is asked of billing, in one query, never judged in SQL.
   - An alert is marked before its notice is sent, and only if it still waits since the same `turned_on_at`: a notice is lost rather than sent twice, and two runs at once tell a person once. No batch follows one of which nothing was sent and something failed, so that an outage of Expo's loses 100 notices a minute at most.
-  - The notice says the instrument, the alert's price and its currency, "reached" and nothing more: no advice, and nothing of the person (ADR-0022, ADR-0044). The log counts and names nobody: `the price alerts reached were fired` at `info`, in a run that found one, and `notices of price alerts were not sent` at `warn`, by `code`. The run fails `PRICE_ALERTS_FAILED` when a read or a write does, never for a notice.
+  - The notice says the instrument, the alert's price and its currency, "reached" and nothing more: no advice, and nothing of the person (ADR-0022, ADR-0044). The log counts and names nobody: `the price alerts reached were fired` at `info`, in a run that found one, and `notices of price alerts were not sent` at `warn`, by `code`, with `the receipts of notices sent will not be read` at `warn` when their tickets could not be kept. The run fails `PRICE_ALERTS_FAILED` when a read or a write does, never for a notice.
 
 ## Jobs
 

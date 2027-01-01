@@ -93,13 +93,25 @@ impl ReadPushReceipts {
             }
         }
         output.unregistered += unregistered.len();
+        output.tokens_deleted += self.forget(&unregistered, &read).await?;
+        Ok(())
+    }
+
+    /// Deletes the tokens of the phones without the app and then the tickets read, and answers how
+    /// many tokens it deleted.
+    async fn forget(
+        &self,
+        unregistered: &[PushTicket],
+        read: &[PushTicket],
+    ) -> Result<u64, SettingsError> {
+        let mut deleted = 0;
         if !unregistered.is_empty() {
-            output.tokens_deleted += self.tokens.forget_unchanged(&unregistered).await?;
+            deleted = self.tokens.forget_unchanged(unregistered).await?;
         }
         if !read.is_empty() {
-            self.tickets.forget(&read).await?;
+            self.tickets.forget(read).await?;
         }
-        Ok(())
+        Ok(deleted)
     }
 }
 

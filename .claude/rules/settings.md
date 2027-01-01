@@ -4,6 +4,7 @@ paths:
   - "**/src/settings/**"
   - "apps/ingest/src/notify.rs"
   - "apps/ingest/src/device_tokens.rs"
+  - "apps/ingest/src/push_receipts.rs"
   - "**/expo_push.rs"
   - "**/tests/**/*settings*.rs"
   - "**/src/settings.rs"

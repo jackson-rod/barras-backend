@@ -145,9 +145,9 @@ impl IngestConfig {
         let el_espectador_url = env.required(INGEST_EL_ESPECTADOR_URL);
         let oecd_url = env.required(INGEST_OECD_URL);
         let bank_rates_url = env.required(INGEST_BANK_RATES_URL);
-        let billing = billing(&mut env);
+        let billing = both_or_neither(&mut env, Self::BILLING);
         let test_purchases = test_purchases(&mut env, app_env);
-        let push = push(&mut env);
+        let push = both_or_neither(&mut env, Self::PUSH);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -166,41 +166,29 @@ impl IngestConfig {
                 el_espectador_url: el_espectador_url?,
                 oecd_url: oecd_url?,
                 bank_rates_url: bank_rates_url?,
-                billing: billing?,
+                billing: billing?.map(|(project, secret_key)| BillingConfig {
+                    project,
+                    secret_key,
+                }),
                 test_purchases: test_purchases?,
-                push: push?,
+                push: push?.map(|(url, access_token)| PushConfig { url, access_token }),
             })
         })();
         env.finish(config)
     }
 }
 
-/// RevenueCat's settings, or none when neither is set; `None` when only one is, the other named as
-/// missing.
-fn billing(env: &mut Environment) -> Option<Option<BillingConfig>> {
-    if !env.any_is_set(&IngestConfig::BILLING) {
+/// The values of two variables that go together, or none when neither is set; `None` when only one
+/// is, or one is refused, which `env` has named.
+fn both_or_neither<A: FromEnvValue, B: FromEnvValue>(
+    env: &mut Environment,
+    names: [&'static str; 2],
+) -> Option<Option<(A, B)>> {
+    if !env.any_is_set(&names) {
         return Some(None);
     }
-    let project = env.required(INGEST_REVENUECAT_PROJECT);
-    let secret_key = env.required(INGEST_REVENUECAT_SECRET_KEY);
-    Some(Some(BillingConfig {
-        project: project?,
-        secret_key: secret_key?,
-    }))
-}
-
-/// The push service's settings, or none when neither is set; `None` when only one is, the other
-/// named as missing.
-fn push(env: &mut Environment) -> Option<Option<PushConfig>> {
-    if !env.any_is_set(&IngestConfig::PUSH) {
-        return Some(None);
-    }
-    let url = env.required(INGEST_EXPO_PUSH_URL);
-    let access_token = env.required(INGEST_EXPO_ACCESS_TOKEN);
-    Some(Some(PushConfig {
-        url: url?,
-        access_token: access_token?,
-    }))
+    let (first, second) = (env.required(names[0]), env.required(names[1]));
+    Some(Some((first?, second?)))
 }
 
 /// Whether test purchases count: not unless the environment says so, and never in production. While
