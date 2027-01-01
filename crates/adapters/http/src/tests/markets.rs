@@ -58,7 +58,7 @@ const UNKNOWN_ID: &str = "0193a5b8-7c2e-7d4f-8a1b-3c5d7e9f0a1b";
 const NOW: OffsetDateTime = datetime!(2026-12-21 17:00 UTC);
 
 /// Whom the prices of the fake catalog are owed to.
-const OWED: Attribution = Attribution {
+pub(super) const OWED: Attribution = Attribution {
     source: "Bitstamp",
     text: "Market data by Bitstamp",
     link: "https://www.bitstamp.net",
@@ -611,7 +611,7 @@ fn a_read_needs_the_permission_to_read_markets_and_a_star_the_one_to_write_them(
 }
 
 /// A sample's quote as a route writes it.
-fn quote_of(price: &str) -> Value {
+pub(super) fn quote_of(price: &str) -> Value {
     json!({
         "price": price,
         "currency": "USD",
@@ -624,7 +624,7 @@ fn quote_of(price: &str) -> Value {
     })
 }
 
-fn instrument_of(instrument: &Instrument) -> Value {
+pub(super) fn instrument_of(instrument: &Instrument) -> Value {
     json!({
         "id": instrument.id.to_string(),
         "symbol": instrument.symbol.as_str(),
@@ -1005,9 +1005,9 @@ async fn a_before_that_is_no_day_it_may_be_or_comes_with_another_range_is_refuse
     }
 }
 
-/// A minute of a price that wanders as Bitcoin's does, its numbers as long as Bitstamp writes them:
-/// prices in cents and a volume of 8 decimals. `state` makes the numbers, the same in every run.
-fn busy_minute(start: OffsetDateTime, cents: &mut i64, state: &mut u64) -> Bar {
+/// The figures of a bar whose price wanders as Bitcoin's does, its numbers as long as Bitstamp writes
+/// them: prices in cents and a volume of 8 decimals. `state` makes the numbers, the same in every run.
+pub(super) fn busy_figures(cents: &mut i64, state: &mut u64) -> BarFigures {
     let mut up_to = |most: i64| {
         // Knuth's MMIX generator, whose high bits vary enough.
         *state = state
@@ -1019,14 +1019,18 @@ fn busy_minute(start: OffsetDateTime, cents: &mut i64, state: &mut u64) -> Bar {
     let close = open + up_to(8_001) - 4_000;
     *cents = close;
     let price = |cents: i64| MarketPrice::parse(&format!("{}.{:02}", cents / 100, cents % 100));
-    let figures = BarFigures {
+    BarFigures {
         open: price(open).unwrap(),
         high: price(open.max(close) + up_to(2_000)).unwrap(),
         low: price(open.min(close) - up_to(2_000)).unwrap(),
         close: price(close).unwrap(),
         volume: MarketNumber::parse(&format!("{}.{:08}", up_to(12), up_to(100_000_000))).unwrap(),
-    };
-    Bar::new(BarInterval::Minute, start, figures).unwrap()
+    }
+}
+
+/// A minute of such a price.
+fn busy_minute(start: OffsetDateTime, cents: &mut i64, state: &mut u64) -> Bar {
+    Bar::new(BarInterval::Minute, start, busy_figures(cents, state)).unwrap()
 }
 
 // The largest answer of the API is a day of minutes, which ADR-0014 holds to 64 KB compressed.

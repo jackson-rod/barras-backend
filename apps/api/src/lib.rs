@@ -51,7 +51,7 @@ use barras_adapter_http::{
     AssociationFiles, BuildError, Criticality, HealthProbe, HttpApp, HttpAppBuilder, Listener,
     Metrics, MetricsError, ProxyHops, ServeError, ServiceInfo, billing_routes, bind,
     budgets_routes, capital_routes, goals_routes, identity_routes, indicators_routes,
-    markets_routes, news_routes, serve_api, settings_routes,
+    markets_routes, news_routes, serve_api, settings_routes, tracker_routes,
 };
 use barras_adapter_postgres::Pools;
 use barras_adapter_providers::{
@@ -242,6 +242,7 @@ pub fn build_app(dependencies: Dependencies) -> Result<App, RunError> {
         .routes(billing_routes(billing.use_cases()))
         .subscription_notices(billing.notices())
         .routes(markets_routes(markets.use_cases()))
+        .routes(tracker_routes(markets.tracker_use_cases()))
         .routes(news_routes(news.use_cases()))
         .routes(indicators_routes(indicators.use_cases()))
         .realtime(
