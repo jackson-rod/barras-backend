@@ -91,7 +91,7 @@ The lists answer `lists`, in the order they were made, each `{ id, name, instrum
 in the person's order; `instruments`, each instrument of the lists once, by name, in the shape of
 Mercados' list; and `sources`. A person has at most 10, each of at most 50 instruments, delisted ones
 included, and of a name of 1 to 40 characters, which two may share. A change sends the list whole. Ten
-lists of the whole catalog take about 11 KB compressed.
+lists of the whole catalog, of 62 instruments, take about 17 KB compressed.
 
 The price alerts answer `items`, the newest made first, 200 at most and so with no cursor: each
 `{ id, instrument, price, direction, state, firedAt }`. `direction` is `above` or `below`, judged from
