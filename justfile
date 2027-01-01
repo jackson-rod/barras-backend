@@ -397,6 +397,34 @@ test-cov:
     just _no-stray-profiles
     cargo xtask check-coverage target/coverage/lcov.info
 
+# CI runs the parts at once. `slice` takes every fifth test of the whole list, so each test is in
+# one part and only one. The part's last report goes first, so that none outlives a run that fails.
+
+# One part of the tests under coverage, such as 2/5, and its report
+test-cov-part part:
+    mkdir -p target/coverage/parts
+    rm -f "target/coverage/parts/part-{{ replace(part, '/', '-of-') }}.info"
+    cargo llvm-cov nextest --workspace --locked --no-cfg-coverage --partition "slice:{{ part }}" --lcov --output-path "target/coverage/parts/part-{{ replace(part, '/', '-of-') }}.info"
+    just _no-stray-profiles
+
+# The reports one after another: check-coverage counts a line as run when any record ran it. It
+# passes over the records of functions, nine tenths of a report, so they are left out, and the
+# whole stays far from the size it refuses. A missing part would only lower the figure: the
+# reports are counted first.
+
+# The thresholds of ADR-0017 over the reports of every part, such as 5
+check-cov-parts parts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    reports=(target/coverage/parts/part-*-of-{{ parts }}.info)
+    if [[ ${#reports[@]} -ne {{ parts }} ]]; then
+        printf '%s reports of {{ parts }} parts: %s\n' "${#reports[@]}" "${reports[*]:-none}" >&2
+        exit 1
+    fi
+    grep -hvE '^(FN|FNDA):' "${reports[@]}" > target/coverage/lcov.info
+    cargo xtask check-coverage target/coverage/lcov.info
+
 # A process that lost LLVM_PROFILE_FILE writes its coverage profile into its working folder
 # instead of target/, and its lines then count as never run, while the thresholds can still
 # pass. Checked before them, so that a figure a lost profile lowered fails with its cause.

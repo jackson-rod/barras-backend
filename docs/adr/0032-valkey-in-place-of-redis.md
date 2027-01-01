@@ -64,3 +64,4 @@ Date: 2026-12-07
 - The design's §6.1, §6.10 and §6.14 say Valkey, pointing here. ADR-0004, ADR-0011, ADR-0024 and ADR-0030 keep their Decisions; each points here.
 - Left to BAR-12: TLS and authentication to a managed Valkey. Left to BAR-6: `INGEST_VALKEY_URL`, when the ingest feeds publish (spec §5).
 - Pointer: ADR-0036 settles TLS to Valkey, as BAR-12 built it. redis-rs takes `tokio-rustls-comp`; `ValkeyUrl` accepts `rediss://`, which verifies the server against the system's roots, and may carry a user and a password; it refuses a fragment, through which redis-rs would skip the check; and its `Debug` prints `ValkeyUrl([redacted])` (ADR-0036).
+- Pointer: since BAR-121 CI's tests run in the jobs `test-parts`, which pull the images through the mirror as the `test` job did; `test` joins their reports ([spec](../specs/BAR-121-split-ci-tests.md)).

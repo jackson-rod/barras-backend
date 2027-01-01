@@ -11,7 +11,7 @@ paths:
 ## Coverage
 
 - At least 95% of the production lines of `crates/kernel` and of each module crate, each on its own, and 85% of the production lines of the measured crates together (ADR-0017, ADR-0027).
-- `just test-cov` measures every test once with cargo-llvm-cov; then `cargo xtask check-coverage` prints each crate's figure and fails under either bar. `just verify` and CI run it.
+- `just test-cov` measures every test once with cargo-llvm-cov; then `cargo xtask check-coverage` prints each crate's figure and fails under either bar. `just verify` runs it, and CI the same in parts, whose reports `just check-cov-parts` joins: a line counts as run when any part ran it (BAR-121 spec).
 - Production lines leave out every item marked exactly `#[cfg(test)]`, at any depth. Measured: the `src/` of the kernel, the modules, the adapters, `crates/bootstrap`, `crates/xtask` and the apps, a binary started by a process test included. Not measured: `barras-testkit`, `workspace-hack`, `tests/`, `benches/`, `examples/`, `build.rs` and the doctests (ADR-0027).
 - A source that holds a function body outside test code must be in the report, so a crate whose tests never run fails (ADR-0027).
 - `check-coverage` refuses these shapes in a measured `src/`, naming the file and the line (ADR-0027):

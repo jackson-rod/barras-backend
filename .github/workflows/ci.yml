@@ -78,7 +78,7 @@ jobs:
       # pull, so that every pull of the job goes through the mirror. A daemon that
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
-      # the restart; it writes each one with a trailing slash. The checks, test and
+      # the restart; it writes each one with a trailing slash. The checks, test-parts and
       # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
       # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
@@ -189,10 +189,17 @@ jobs:
             exit 1
           fi
 
-  test:
+  # The tests in 5 parts at once: in one job they took 20 minutes, over the 10 of ADR-0014. The job
+  # `test` joins their reports. Each part builds every test, which takes less than waiting for a
+  # job that built them once.
+  test-parts:
+    strategy:
+      # One part's failure hides no other's.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    # The suite takes 18 to 20 minutes here, over the 10 of ADR-0014. A limit it can meet, until it is split.
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,7 +226,7 @@ jobs:
       # pull, so that every pull of the job goes through the mirror. A daemon that
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
-      # the restart; it writes each one with a trailing slash. The checks, test and
+      # the restart; it writes each one with a trailing slash. The checks, test-parts and
       # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
       # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
@@ -254,16 +261,20 @@ jobs:
         run: |
           image="$(docker compose --file compose.yaml --env-file /dev/null config --images valkey)"
           docker pull "$image"
-      # Every test once under coverage, then the thresholds. nextest kills a test
-      # that hangs (.config/nextest.toml).
-      - name: Tests under coverage, and the thresholds
-        run: just test-cov
-      # Apart, because cargo-llvm-cov cannot measure doctests on stable. cargo test
-      # has no limit of its own on a doctest that hangs, so the step has one.
-      - name: Doctests
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: just test-doc
+      # nextest kills a test that hangs (.config/nextest.toml).
+      - name: One part of the tests under coverage
+        env:
+          PART: ${{ matrix.part }}/${{ strategy.job-total }}
+        run: just test-cov-part "$PART"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: target/coverage/parts/part-*.info
+          if-no-files-found: error
+          # So that a failed part can be run again alone some days later.
+          retention-days: 7
+          # A part run again replaces its report.
+          overwrite: true
       # Catches a step that, by mistake, rewrites a tracked file or writes any file
       # outside target/, ignored ones included, such as .env or lcov.info. It does not
       # stop a hostile build script, which can undo its writes before this step runs.
@@ -275,6 +286,44 @@ jobs:
             printf 'The steps above changed the tree:\n%s\n' "$changes"
             exit 1
           fi
+
+  # The one check for all the tests: the deploy below waits for it, and so may a merge.
+  test:
+    needs: test-parts
+    # Always: a job skipped because a part failed would count as passed.
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.test-parts.result }}
+        run: |
+          echo "the parts of the tests: $RESULT"
+          [ "$RESULT" = success ]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          cache: false
+          # Its default sets CARGO_BUILD_WARNINGS=deny for every cargo command of the job. Locally only `just lint` denies cargo warnings, through its own flag; CI must compile exactly like `just verify`.
+          build-warnings: ""
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.19.0
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        with:
+          tool: just@1.59.0
+          fallback: none
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coverage-part-*
+          path: target/coverage/parts
+          merge-multiple: true
+      # 5, as the matrix above: fewer reports fail it.
+      - name: The coverage thresholds, over every part
+        run: just check-cov-parts 5
 
   build:
     runs-on: ubuntu-latest
@@ -296,6 +345,12 @@ jobs:
           tool: just@1.59.0
           fallback: none
       - run: just build
+      # Apart, because cargo-llvm-cov cannot measure doctests on stable. cargo test
+      # has no limit of its own on a doctest that hangs, so the step has one.
+      - name: Doctests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: just test-doc
       # Catches a step that, by mistake, rewrites a tracked file or writes any file
       # outside target/, ignored ones included, such as .env or lcov.info. It does not
       # stop a hostile build script, which can undo its writes before this step runs.
@@ -326,7 +381,7 @@ jobs:
       # pull, so that every pull of the job goes through the mirror. A daemon that
       # ignored the file would pull from Docker Hub with nothing to show it until a
       # pull hit the limit, so the step fails unless dockerd lists the mirror after
-      # the restart; it writes each one with a trailing slash. The checks, test and
+      # the restart; it writes each one with a trailing slash. The checks, test-parts and
       # image jobs of ci.yml and the jobs of deploy-staging.yml, load-dashboard.yml
       # and load-smoke.yml run this same step: keep the six copies identical.
       - name: Pull Docker Hub images through mirror.gcr.io
@@ -428,7 +483,7 @@ jobs:
           done
           exit "$status"
 
-  # Staging, on a push to develop once the four jobs above pass: .github/workflows/deploy-staging.yml,
+  # Staging, on a push to develop once `checks`, `test`, `build` and `image` pass: .github/workflows/deploy-staging.yml,
   # whose deploy job runs in the environment staging. Off until the repository variable
   # STAGING_DEPLOY is `on`, which the owner sets once staging exists. A called workflow can take
   # no permission its caller lacks, so this job grants the one to write packages, which the deploy
