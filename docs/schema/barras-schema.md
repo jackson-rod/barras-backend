@@ -157,7 +157,7 @@ The money a person moved between two of their accounts, neither income nor expen
 
 ### record_claims
 
-The ids the app gave the records it made, so that a request sent again makes no other: the id, the person, the kind of the record, `transaction`, `transfer`, `movement`, `account`, `investment`, `goal` or `contribution`, and either the SHA-256 of what was sent or when the record was deleted, exactly one by a CHECK. The key on the id puts two tries at once in order. It has a key to `users` alone, and none to its record: a record made before the table, or by a seed, has no claim, and the claim of a deleted one stays for 91 days at least, by when its id is too old to be sent again, and goes at a later deletion, or a later record of a transaction, a transfer or a movement, of the person, at most 1,000 at a time and the oldest first. At 100,000 claims of records deleted within the 91 days, the person records no other of those three. An index on `user_id` serves the cascade that deletes a person, and a partial one on `(user_id, deleted_at)`, of the deleted, their clearing and their count ([ADR-0056](../adr/0056-a-record-is-made-once-under-the-id-the-app-gives-it.md); [BAR-116 plan](../plans/BAR-116-record-once.md) R1, R7).
+The ids the app gave the records it made, so that a request sent again makes no other: the id, the person, the kind of the record, `transaction`, `transfer`, `movement`, `account`, `investment`, `goal`, `contribution`, `watchlist` or `price_alert`, and either the SHA-256 of what was sent or when the record was deleted, exactly one by a CHECK. The key on the id puts two tries at once in order. It has a key to `users` alone, and none to its record: a record made before the table, or by a seed, has no claim, and the claim of a deleted one stays for 91 days at least, by when its id is too old to be sent again, and goes at a later deletion, or a later record of a transaction, a transfer or a movement, of the person, at most 1,000 at a time and the oldest first. At 100,000 claims of records deleted within the 91 days, the person records no other of those three. An index on `user_id` serves the cascade that deletes a person, and a partial one on `(user_id, deleted_at)`, of the deleted, their clearing and their count ([ADR-0056](../adr/0056-a-record-is-made-once-under-the-id-the-app-gives-it.md); [BAR-116 plan](../plans/BAR-116-record-once.md) R1, R7).
 
 ### investments
 
@@ -193,7 +193,7 @@ What a person set aside for a goal or took back from it, `add` or `take_back`: t
 
 ## markets
 
-The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables, but `watchlists` and `watchlist_items`, which wait for BAR-57. Their rows are reference or ingested data, of no person, but `favorites`. Prices, volumes and percents are `numeric(38,18)`, never a float; no table has a foreign key to another module's ([ADR-0003](../adr/0003-hexagonal-layers-enforced-by-crates.md)).
+The [BAR-32 spec](../specs/BAR-32-markets-news-and-indicators.md) §3.21 settles these tables, but `watchlists`, `watchlist_items` and `price_alerts`, which the [BAR-53 spec](../specs/BAR-53-pro.md) §3.10 and §3.11 and the [BAR-57 plan](../plans/BAR-57-lists-and-alerts.md) do. Their rows are reference or ingested data, of no person, but `favorites` and those three. Prices, volumes and percents are `numeric(38,18)`, never a float; no table has a foreign key to another module's ([ADR-0003](../adr/0003-hexagonal-layers-enforced-by-crates.md)).
 
 ### instruments
 
@@ -225,11 +225,15 @@ The instruments a person starred, at most 50, with the time each was starred. Ke
 
 ### watchlists
 
-User-made watchlists. Columns are defined in this module's spec.
+The lists of instruments a person on Pro made, at most 10: the name, of 1 to 40 characters by a CHECK, and when it was made and last changed. An index on the person, the time made and the id serves their lists in that order, and the cascade that deletes them with the person. The limit is counted under a lock of the person's own, shared with the alerts, and `barras_ingest` has no right on the table. A list is made once under the id the app gives it, which `record_claims` keeps.
 
 ### watchlist_items
 
-The instruments in each watchlist. Columns are defined in this module's spec.
+The instruments of each list, by the place they are shown in, from 1 to 50 by a CHECK. Keyed by list and place, and unique by list and instrument. Its rows go with the list, by cascade. A delisted instrument stays. `barras_ingest` has no right on the table.
+
+### price_alerts
+
+The prices a person on Pro asked to be told of, at most 50 waiting and 200 in all: the instrument, the price, over 0; the direction, `above` or `below`; the state, `waiting` or `fired`; when it was last turned on, before which no price fires it; and when it fired, which a CHECK holds to the fired ones. An index on the person, the time made and the id, the newest first, serves their list and the cascade that deletes them with the person; a partial one on the instrument and the time turned on, of the waiting alone, serves the job that fires them. The limits are counted under the lock of `watchlists`. `barras_ingest` reads the table and changes `state` and `fired_at` alone.
 
 ## news
 

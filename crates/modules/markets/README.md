@@ -4,9 +4,10 @@ The module `barras-markets`: the catalog of instruments a person may follow and 
 to (BAR-32 spec §3.3, §3.4; BAR-33 plan). Today, the cryptos of Bitstamp's dollar pairs and the
 shares of the COLCAP, each with its symbol, its name, its class and its currency. Only the
 migrations write the catalog. An instrument is never deleted: one that leaves its source is
-delisted by a migration, and leaves every list but a person's favourites, and the catalog's reads,
+delisted by a migration, and leaves every list but a person's own, and the catalog's reads,
 with it; its page in Mercados stays (BAR-36 plan R3). It also keeps the instruments each person
-starred, their favourites (BAR-32 spec §3.12).
+starred, their favourites (BAR-32 spec §3.12), and, of whoever is on Pro, their lists of instruments
+and their price alerts (BAR-53 spec §3.10, §3.11).
 
 ## Routes
 
@@ -17,8 +18,8 @@ answers. Each handler calls one use case. Every route is signed in: each names `
 kernel's catalog, or `markets:write`, and sits behind the bearer guard, which answers 401
 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
 unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
-the node (ADR-0062). The trend history alone needs a plan feature to be reached, `FULL_HISTORY`,
-without which the guard answers 403 `PLAN_REQUIRED`; the bars judge the plan by what is asked,
+the node (ADR-0062). The trend history needs a plan feature to be reached, `FULL_HISTORY`, and
+the lists and the price alerts another, `STOCK_TRACKER`, without which the guard answers 403 `PLAN_REQUIRED`; the bars judge the plan by what is asked,
 and the trends, with the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
@@ -34,6 +35,14 @@ and the trends, with the `trend` of a page, show more or less of the ranking by 
 | `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/watchlists` | `markets:read`, `STOCK_TRACKER` | `ListWatchlists` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/watchlists` | `markets:write`, `STOCK_TRACKER` | `CreateWatchlist` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED`, `WATCHLIST_LIMIT_REACHED` |
+| `PUT /api/v1/watchlists/{watchlistId}` | `markets:write`, `STOCK_TRACKER` | `EditWatchlist` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED`, `WATCHLIST_NOT_FOUND` |
+| `DELETE /api/v1/watchlists/{watchlistId}` | `markets:write`, `STOCK_TRACKER` | `DeleteWatchlist` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `WATCHLIST_NOT_FOUND` |
+| `GET /api/v1/price-alerts` | `markets:read`, `STOCK_TRACKER` | `ListPriceAlerts` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `POST /api/v1/price-alerts` | `markets:write`, `STOCK_TRACKER` | `CreatePriceAlert` | `ALERT_ALREADY_REACHED`, `ALERT_LIMIT_REACHED`, `ALERT_NOT_AVAILABLE`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `PUT /api/v1/price-alerts/{alertId}` | `markets:write`, `STOCK_TRACKER` | `EditPriceAlert` | `ALERT_ALREADY_REACHED`, `ALERT_LIMIT_REACHED`, `ALERT_NOT_AVAILABLE`, `ALERT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `DELETE /api/v1/price-alerts/{alertId}` | `markets:write`, `STOCK_TRACKER` | `DeletePriceAlert` | `ALERT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an
@@ -78,6 +87,25 @@ so with no cursor. A star and its removal answer `data: null`, and done twice th
 person deleted since their token was signed is answered `MARKETS_UNAVAILABLE` when they star, as
 capital's creates answer them.
 
+The lists answer `lists`, in the order they were made, each `{ id, name, instrumentIds }` with the ids
+in the person's order; `instruments`, each instrument of the lists once, by name, in the shape of
+Mercados' list; and `sources`. A person has at most 10, each of at most 50 instruments, delisted ones
+included, and of a name of 1 to 40 characters, which two may share. A change sends the list whole. Ten
+lists of the whole catalog take about 11 KB compressed.
+
+The price alerts answer `items`, the newest made first, 200 at most and so with no cursor: each
+`{ id, instrument, price, direction, state, firedAt }`. `direction` is `above` or `below`, judged from
+the quote when the alert is turned on; `state` is `waiting`, or `fired` with its `firedAt`. A change
+takes a `price`, the same or another, is judged as a new alert and turns it on again from then. The
+instrument must have a live price, or the answer is `ALERT_NOT_AVAILABLE`, and a quote of the last 15
+minutes, or it is `MARKETS_UNAVAILABLE`; at the price already, it is `ALERT_ALREADY_REACHED`. At most
+50 wait and 200 are kept, the fired ones included.
+
+A list and an alert are made once under the `id` the app gives them (ADR-0056): 201 the first time, 200
+on a repeat with the record as it is now, whatever would refuse a first try. Whoever loses Pro keeps
+them, and reaches them again on coming back. Nothing fires an alert yet: that is the job of BAR-57's
+plan, R6.
+
 ## Use cases
 
 Each holds its ports as public fields, `ScoreTrends` aside, which `new` makes, and has one
@@ -111,6 +139,14 @@ of the source `MARKET_SOURCE_FAILED`.
 - `StarInstrument`: stars a listed instrument at the clock's time, 50 a person at most. One starred
   already stays as it is, at the limit and delisted too.
 - `UnstarInstrument`: removes the star, if there is one.
+- `ListWatchlists`: the person's lists, and each instrument they hold once, with the attributions.
+- `CreateWatchlist`, `EditWatchlist`, `DeleteWatchlist`: a list made once, changed whole and deleted for
+  good.
+- `ListPriceAlerts`: the person's alerts, those that wait and those that fired.
+- `CreatePriceAlert`: judges the price by the instrument's quote and makes the alert once. What refuses
+  it goes to the store in the `Attempt`, so that a repeat is found first.
+- `EditPriceAlert`: judges a price the same way and turns the alert on again.
+- `DeletePriceAlert`: deletes an alert for good.
 - `ListTrends`: the trends, the same list for everyone: the 8 first of the last ranking, and with
   `ALL_SUGGESTIONS` 50 at most, each instrument with its quote, its sparkline, its rank, its score
   and its reasons. `more` says for both whether others were ranked. It answers when the ranking was
@@ -176,6 +212,10 @@ for whole.
   of none. News keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
 - `HeadlineCounts`: `since`, how many headlines published after a time name each instrument. News
   keeps them, and the composition root bridges the two (BAR-32 spec §3.2).
+- `WatchlistStore`: `list`, the lists and the instruments they hold in two queries; `create`, which
+  decides with `watchlist::may_add`, and `edit` and `delete`.
+- `PriceAlertStore`: `list`, `find`, `create`, which decides with `price_alert::may_add`, `turn_on`, which
+  decides with `price_alert::may_wait`, and `delete`. Both count under one lock of the person's.
 - `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose
   quote is of after a time, in one query; `replace`, the ranking in place of the last one, and as its
   hour's when that has none, in one step that no other replacement crosses, answering the last top;
@@ -206,7 +246,8 @@ bytes where Postgres orders by its collation, so a test that pages by name gives
 two agree; with `sample`, an instrument under a new id, `alias`, a name of one, and `sourced`, the same as its source prices
 it. `FakeMarkets` is
 Mercados over the fakes of the catalog, the quotes and the bars, and `FakeFavorites` each person's
-stars over it. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
+stars over it, `FakeWatchlists` each person's lists. `FakePriceAlerts` holds the alerts, and its
+`fire` marks one as the job does. `FakeLatestHeadlines` holds the headlines a test gives each instrument, as
 `sample_headline` makes them. `FakeMarkets` is the `TrendStore` too, over what it holds, with
 `FakeHeadlineCounts` and `FakeTrendPublisher` for a run. Each has an `Outage`, `FakeMarkets` that of its catalog.
 
@@ -290,11 +331,21 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
   `TrendHistory`, many `TrendPoint`s, a start with a rank and a score (BAR-56 plan R7).
 - `trend::oldest_hour_kept`: the hour 400 days before now, before which the history is pruned.
 
+- `Watchlist`: a `WatchlistName` and `WatchedInstruments`, each instrument once and in order, whose
+  `content` tells a repeat. `WATCHLIST_LIMIT` is 10 and `WATCHLIST_INSTRUMENT_LIMIT` 50.
+- `PriceAlert`: its instrument, its `AlertLevel`, a price and an `AlertDirection`, and when it fired, which
+  gives its `AlertState`. `price_alert::judge` says the direction from a `QuotedInstrument`.
+  `WAITING_ALERT_LIMIT` is 50 and `ALERT_LIMIT` 200.
+- `claim`: the kernel's, with `may_be_new`, for the records the app names (ADR-0056).
+
 ## Errors
 
 `MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; `PLAN_REQUIRED`, the kernel's
 code, of a chart the plan lacks; `VALIDATION_FAILED`, of the day a past month ends at, whose field the
-HTTP adapter names; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star; the store's,
+HTTP adapter names; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star;
+`WATCHLIST_NOT_FOUND` and `WATCHLIST_LIMIT_REACHED`, 404 and 409; `ALERT_NOT_FOUND`, 404, and
+`ALERT_LIMIT_REACHED`, `ALERT_ALREADY_REACHED` and `ALERT_NOT_AVAILABLE`, 409; those of a record sent
+under an id, `VALIDATION_FAILED`, `RECORD_ID_TAKEN` and `RECORD_DELETED`; the store's,
 `MARKETS_UNAVAILABLE`; and the source's, `MARKET_SOURCE_FAILED`, which no route returns.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never
@@ -303,10 +354,11 @@ the input: `Symbol`'s is `SymbolError`, `Alias`'s `AliasError`, `OnboardingCode`
 
 ## Tables
 
-It owns seven, and reads no other module's. The first two are the catalog, which the migrations
+It owns ten, and reads no other module's. The first two are the catalog, which the migrations
 alone write and the Postgres adapter reads on the read pool; the next four, `barras-ingest` alone
 writes, on the primary (BAR-34 plan S1), and Mercados, the charts, capital's prices and the trends read on the read pool; the last
-is the people's, which `barras-api` alone reads and writes, on the primary:
+four are the people's, which `barras-api` reads and writes, on the primary, and of which `barras-ingest` may only read the
+alerts and mark them as fired:
 
 - `barras.instruments`: one row per instrument, delisted ones included: its symbol, name, class and
   currency; the source that prices it and its symbol there, for a crypto alone (R3); its code in
@@ -322,3 +374,7 @@ is the people's, which `barras-api` alone reads and writes, on the primary:
   hour, kept 400 days.
 - `barras.favorites`: one row per person and instrument starred, with the time of the star. Its rows go
   with the person, by cascade (BAR-112).
+- `barras.watchlists` and `barras.watchlist_items`: a person's lists, and the instruments of each in
+  order.
+- `barras.price_alerts`: what each person asked to be told of: the price, the direction, the state, when
+  the alert was last turned on, before which no price fires it, and when it fired.
