@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE barras.price_alerts SET price = $3, direction = $4, state = $5, turned_on_at = $6, fired_at = NULL, updated_at = $6 WHERE id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Numeric",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7941893b802f7d49790497ad54f5267bc9a1ab56f02a14550d9f8bb0fce0a90b"
+}

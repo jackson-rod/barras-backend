@@ -1,11 +1,11 @@
 //! The markets module's persistence, behind the ports the module declares for it: the catalog of
 //! instruments, in `barras.instruments`, the latest quotes, in `barras.quotes_latest`, the bars, in
 //! `barras.market_bars`, and each person's favourites, in `barras.favorites`, and lists, in
-//! `barras.watchlists` and `barras.watchlist_items`. Only the migrations write the catalog, so no write of a caller ever
+//! `barras.watchlists` and `barras.watchlist_items`, and price alerts, in `barras.price_alerts`. Only the migrations write the catalog, so no write of a caller ever
 //! precedes a read, and every read of it goes to the read pool (BAR-33 plan S5). The quotes and the
 //! bars are written, and what is stored of the bars read back, on the primary (BAR-34 plan S1).
 //! Mercados reads the three together on the read pool (BAR-36 plan, Shapes), and
-//! the favourites and the lists with them on the primary, which a person reads right after a write. The trends, in
+//! the favourites, the lists and the alerts with them on the primary, which a person reads right after a write. The trends, in
 //! `barras.trends` and `barras.trend_history`, are made and written on the primary, and read on the
 //! read pool.
 //!
@@ -16,6 +16,7 @@ mod bar_repository;
 mod favorite_repository;
 mod instrument_repository;
 mod market_repository;
+mod price_alert_repository;
 mod quote_repository;
 mod trend_repository;
 mod watchlist_repository;
@@ -31,6 +32,7 @@ pub use bar_repository::MarketsBarRepository;
 pub use favorite_repository::MarketsFavoriteRepository;
 pub use instrument_repository::MarketsInstrumentRepository;
 pub use market_repository::MarketsMarketRepository;
+pub use price_alert_repository::MarketsPriceAlertRepository;
 pub use quote_repository::MarketsQuoteRepository;
 pub use trend_repository::MarketsTrendRepository;
 pub use watchlist_repository::MarketsWatchlistRepository;
