@@ -148,6 +148,9 @@ async fn every_foreign_key_into_a_persons_rows_cascades_and_has_its_index() {
         "barras.favorites",
         "barras.billing_customers",
         "barras.subscriptions",
+        "barras.watchlists",
+        "barras.watchlist_items",
+        "barras.price_alerts",
     ];
     let unreached: Vec<&str> = known
         .into_iter()

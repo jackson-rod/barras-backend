@@ -192,7 +192,9 @@ impl Stored {
             RecordKind::Account
             | RecordKind::Investment
             | RecordKind::Goal
-            | RecordKind::Contribution => unreachable!("no write of these tests deletes one"),
+            | RecordKind::Contribution
+            | RecordKind::Watchlist
+            | RecordKind::PriceAlert => unreachable!("no write of these tests deletes one"),
         }
     }
 
@@ -241,7 +243,9 @@ impl Stored {
                 RecordKind::Account
                 | RecordKind::Investment
                 | RecordKind::Goal
-                | RecordKind::Contribution => unreachable!("no write of these tests deletes one"),
+                | RecordKind::Contribution
+                | RecordKind::Watchlist
+                | RecordKind::PriceAlert => unreachable!("no write of these tests deletes one"),
             }
         })
     }
