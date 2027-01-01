@@ -11,6 +11,7 @@ mod quote_publisher;
 mod quote_store;
 mod trend_publisher;
 mod trend_store;
+mod watchlist_store;
 
 pub use bar_store::{BarStore, StoredCoverage};
 pub use favorite_store::FavoriteStore;
@@ -23,3 +24,4 @@ pub use quote_publisher::QuotePublisher;
 pub use quote_store::QuoteStore;
 pub use trend_publisher::TrendPublisher;
 pub use trend_store::TrendStore;
+pub use watchlist_store::WatchlistStore;
