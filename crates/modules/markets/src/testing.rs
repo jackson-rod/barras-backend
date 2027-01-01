@@ -6,6 +6,7 @@ mod favorites;
 mod headlines;
 mod market_data;
 mod markets;
+mod price_alerts;
 mod trends;
 mod watchlists;
 
@@ -31,6 +32,7 @@ pub use market_data::{
 };
 
 pub use markets::FakeMarkets;
+pub use price_alerts::FakePriceAlerts;
 pub use trends::{FakeHeadlineCounts, FakeTrendPublisher};
 pub use watchlists::FakeWatchlists;
 

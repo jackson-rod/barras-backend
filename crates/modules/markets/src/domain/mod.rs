@@ -19,6 +19,7 @@ pub mod market_listing;
 pub mod market_number;
 pub mod market_quote;
 pub mod onboarding_code;
+pub mod price_alert;
 pub mod quote_book;
 pub mod search_text;
 pub mod symbol;
