@@ -6,7 +6,8 @@ use time::OffsetDateTime;
 use crate::domain::errors::SettingsError;
 use crate::domain::push_ticket::PushTicket;
 
-/// Every failure of the store is `Unavailable`.
+/// Every failure of the store is `Unavailable`. A ticket that another transaction holds, as the purge
+/// of its person does, is passed over by every write, never waited for.
 #[async_trait]
 pub trait PushTicketStore: Send + Sync {
     /// Keeps the tickets, in one statement. One of a session that is gone, or that a deletion holds,

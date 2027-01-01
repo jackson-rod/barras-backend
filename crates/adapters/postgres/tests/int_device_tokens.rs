@@ -374,6 +374,57 @@ async fn the_targets_are_the_switch_the_language_and_the_tokens_of_live_sessions
     assert_eq!(goals.unwrap(), expected(None));
 }
 
+// An account with a thousand sessions makes one request of its notice, as any other.
+#[tokio::test]
+async fn the_targets_are_at_most_the_ten_sessions_used_last() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let mut kept = Vec::new();
+    for n in 1..=12 {
+        // The first two were used at the same time, before every other.
+        let used = now() - Duration::hours(20 - i64::from(n.max(2)));
+        let session = stored.session_at(user, now() - Duration::DAY, used).await;
+        stored.keep(user, session, n).await;
+        kept.push(session);
+    }
+
+    let targets = stored.tokens.targets(user, NotificationKind::Trends, now());
+
+    let told: Vec<SessionId> = targets
+        .await
+        .unwrap()
+        .tokens
+        .iter()
+        .map(|one| one.session)
+        .collect();
+    let mut expected = kept.split_off(2);
+    expected.sort();
+    assert_eq!(told, expected);
+}
+
+#[tokio::test]
+async fn of_sessions_used_at_once_the_first_by_id_are_the_targets() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let mut sessions = Vec::new();
+    for n in 1..=11 {
+        sessions.push(stored.session(user).await);
+        stored.keep(user, sessions[usize::from(n) - 1], n).await;
+    }
+
+    let targets = stored.tokens.targets(user, NotificationKind::Trends, now());
+
+    let told: Vec<SessionId> = targets
+        .await
+        .unwrap()
+        .tokens
+        .iter()
+        .map(|one| one.session)
+        .collect();
+    sessions.sort();
+    assert_eq!(told, sessions[..10]);
+}
+
 #[tokio::test]
 async fn a_person_with_nothing_has_no_targets() {
     let stored = Stored::start().await;
@@ -644,6 +695,34 @@ async fn a_ticket_of_a_session_gone_or_that_a_deletion_holds_is_passed_over_with
 
     purge.rollback().await.unwrap();
     assert_eq!(stored.tickets.due(now(), None, 9).await.unwrap(), [kept]);
+}
+
+// The purge of an account holds the tickets of its sessions.
+#[tokio::test]
+async fn a_ticket_that_another_transaction_holds_is_neither_forgotten_nor_pruned_nor_waited_for() {
+    let stored = Stored::start().await;
+    let session = stored.session(stored.user(1).await).await;
+    let [held, read, old] = [1, 2, 3].map(|n| ticket(n, session, now()));
+    let sent = [held.clone(), read.clone(), old];
+    stored.tickets.keep(&sent).await.unwrap();
+    let mut purge = stored.connect().await;
+    let mut purge = purge.begin().await.unwrap();
+    sqlx::query("DELETE FROM barras.push_tickets WHERE id = $1")
+        .bind(held.id.as_str())
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+
+    let named = [held.clone(), read];
+    let done = async {
+        stored.tickets.forget(&named).await.unwrap();
+        stored.tickets.prune(now()).await.unwrap()
+    };
+    let pruned = tokio::time::timeout(std::time::Duration::from_secs(5), done).await;
+
+    purge.rollback().await.unwrap();
+    assert_eq!(pruned.expect("it waited for the purge"), 1);
+    assert_eq!(stored.tickets.due(now(), None, 9).await.unwrap(), [held]);
 }
 
 #[tokio::test]

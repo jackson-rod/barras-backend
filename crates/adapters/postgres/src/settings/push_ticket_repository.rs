@@ -124,7 +124,11 @@ impl PushTicketStore for PushTicketRepository {
     async fn forget(&self, tickets: &[PushTicket]) -> Result<(), SettingsError> {
         let ids: Vec<&str> = tickets.iter().map(|ticket| ticket.id.as_str()).collect();
         sqlx::query!(
-            "DELETE FROM barras.push_tickets WHERE id = ANY($1::text[])",
+            "WITH read AS (
+                 SELECT id FROM barras.push_tickets WHERE id = ANY($1::text[])
+                 FOR UPDATE SKIP LOCKED
+             )
+             DELETE FROM barras.push_tickets t USING read WHERE t.id = read.id",
             &ids as &[&str],
         )
         .execute(&self.pool)
@@ -135,8 +139,12 @@ impl PushTicketStore for PushTicketRepository {
 
     async fn prune(&self, sent_by: OffsetDateTime) -> Result<u64, SettingsError> {
         let deleted = sqlx::query!(
-            "DELETE FROM barras.push_tickets WHERE sent_at <= $1",
-            sent_by
+            "WITH old AS (
+                 SELECT id FROM barras.push_tickets WHERE sent_at <= $1
+                 FOR UPDATE SKIP LOCKED
+             )
+             DELETE FROM barras.push_tickets t USING old WHERE t.id = old.id",
+            sent_by,
         )
         .execute(&self.pool)
         .await

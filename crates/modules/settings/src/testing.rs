@@ -773,6 +773,7 @@ impl Fakes {
     pub fn prune_device_tokens(&self) -> PruneDeviceTokens {
         PruneDeviceTokens {
             tokens: self.device_tokens.clone(),
+            tickets: self.tickets.clone(),
             clock: self.clock.clone(),
         }
     }

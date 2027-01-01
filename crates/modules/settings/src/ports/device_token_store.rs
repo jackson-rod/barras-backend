@@ -11,6 +11,10 @@ use crate::domain::notification_kind::NotificationKind;
 use crate::domain::push_ticket::PushTicket;
 use crate::domain::push_token::PushToken;
 
+/// The most phones of one person that a notification goes to, so that it is one request of the push
+/// service's, however many sessions an account has.
+pub const MOST_PHONES: u16 = 10;
+
 /// At most one token per session, and a token held by one session at a time. A token is never
 /// read back but to send to it, and never logged or quoted in an error. Every failure of the store
 /// is `Unavailable`.
@@ -30,7 +34,8 @@ pub trait DeviceTokenStore: Send + Sync {
     async fn forget(&self, user: UserId, session: SessionId) -> Result<(), SettingsError>;
 
     /// In one query: the person's choice for `kind`, their language, and the tokens of their live
-    /// sessions at `now`.
+    /// sessions at `now`, those of the `MOST_PHONES` used last and, of sessions used at once, of the
+    /// first by id.
     async fn targets(
         &self,
         user: UserId,

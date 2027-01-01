@@ -1,7 +1,8 @@
 //! The job that deletes the push tokens of the sessions ended, `prune_device_tokens` (BAR-31 plan
 //! S10): settings' `PruneDeviceTokens` each day at 03:30 in Bogotá, after `prune_ingest_runs`. A
 //! token falls silent with its session at once, since a notification is sent to live sessions
-//! alone; this job only takes its row away, within a day (BAR-97 spec §3.15).
+//! alone; this job only takes its row away, within a day (BAR-97 spec §3.15). It forgets the tickets too
+//! old to have a receipt too, since it runs whether Expo is configured or not (BAR-57 plan R11).
 
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use async_trait::async_trait;
 use barras_adapter_jobs::{Job, JobError, Schedule};
 use barras_kernel::{AppError, Clock};
 use barras_settings::application::PruneDeviceTokens;
-use barras_settings::ports::DeviceTokenStore;
+use barras_settings::ports::{DeviceTokenStore, PushTicketStore};
 use time::macros::time;
 use tokio_util::sync::CancellationToken;
 
@@ -21,10 +22,18 @@ pub struct PrunePushTokens {
 }
 
 impl PrunePushTokens {
-    /// The job on the tokens of `tokens`, judged live at the time `clock` gives when it runs.
-    pub fn new(tokens: Arc<dyn DeviceTokenStore>, clock: Arc<dyn Clock>) -> Self {
+    /// The job on the tokens of `tokens` and the tickets of `tickets`, judged live at the time `clock` gives when it runs.
+    pub fn new(
+        tokens: Arc<dyn DeviceTokenStore>,
+        tickets: Arc<dyn PushTicketStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
         Self {
-            prune: PruneDeviceTokens { tokens, clock },
+            prune: PruneDeviceTokens {
+                tokens,
+                tickets,
+                clock,
+            },
         }
     }
 }
@@ -39,15 +48,19 @@ impl Job for PrunePushTokens {
         Schedule::Daily(time!(03:30))
     }
 
-    /// One statement, which the shutdown does not cut short: it gets the runner's grace.
+    /// Two statements, which the shutdown does not cut short: they get the runner's grace.
     async fn run(&self, _cancel: CancellationToken) -> Result<(), JobError> {
         let deleted = self
             .prune
             .execute()
             .await
             .map_err(|error| JobError::with_source(error.code(), error))?;
-        // A count alone: whose tokens they were stays out of the logs.
-        tracing::info!(deleted, "the push tokens of ended sessions were deleted");
+        // Counts alone: whose tokens they were stays out of the logs.
+        tracing::info!(
+            deleted = deleted.tokens,
+            old_tickets = deleted.tickets,
+            "the push tokens of ended sessions were deleted"
+        );
         Ok(())
     }
 }
@@ -55,7 +68,7 @@ impl Job for PrunePushTokens {
 #[cfg(test)]
 mod tests {
     use barras_adapter_jobs::{RetryPolicy, STANDARD_DEADLINE};
-    use barras_adapter_postgres::DeviceTokenRepository;
+    use barras_adapter_postgres::{DeviceTokenRepository, PushTicketRepository};
     use barras_identity::domain::session::SessionLifetimes;
     use barras_kernel::SystemClock;
 
@@ -65,11 +78,13 @@ mod tests {
     #[tokio::test]
     async fn the_job_prunes_the_push_tokens_each_day_at_half_past_3_with_the_standard_retries_and_deadline()
      {
+        let pools = closed_pools().await;
         let job = PrunePushTokens::new(
             Arc::new(DeviceTokenRepository::new(
-                &closed_pools().await,
+                &pools,
                 SessionLifetimes::STANDARD,
             )),
+            Arc::new(PushTicketRepository::new(&pools)),
             Arc::new(SystemClock),
         );
 

@@ -15,7 +15,7 @@ use barras_settings::domain::language::Language;
 use barras_settings::domain::notification_kind::NotificationKind;
 use barras_settings::domain::push_ticket::PushTicket;
 use barras_settings::domain::push_token::PushToken;
-use barras_settings::ports::{DeviceTokenStore, SessionToken, Targets};
+use barras_settings::ports::{DeviceTokenStore, MOST_PHONES, SessionToken, Targets};
 use sqlx::PgPool;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -160,16 +160,22 @@ impl DeviceTokenStore for DeviceTokenRepository {
                      WHERE u.user_id = $1) AS \"language?\",
                     coalesce(array_agg(d.session_id ORDER BY d.session_id), '{}') AS \"sessions!\",
                     coalesce(array_agg(d.token ORDER BY d.session_id), '{}') AS \"tokens!\"
-             FROM barras.device_tokens d
-             JOIN barras.sessions s ON s.id = d.session_id
-             WHERE d.user_id = $1
-               AND s.revoked_at IS NULL
-               AND s.created_at > $3
-               AND s.last_used_at > $4",
+             FROM (
+                 SELECT held.session_id, held.token
+                 FROM barras.device_tokens held
+                 JOIN barras.sessions s ON s.id = held.session_id
+                 WHERE held.user_id = $1
+                   AND s.revoked_at IS NULL
+                   AND s.created_at > $3
+                   AND s.last_used_at > $4
+                 ORDER BY s.last_used_at DESC, held.session_id
+                 LIMIT $5
+             ) AS d",
             user.as_uuid(),
             kind.code(),
             live.created_at,
             live.last_used_at,
+            i64::from(MOST_PHONES),
         )
         .fetch_one(&self.read)
         .await

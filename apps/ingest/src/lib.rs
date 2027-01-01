@@ -70,7 +70,7 @@ use barras_adapter_postgres::{
     BankRateRepository, CapitalDraftRepository, CapitalRepetitionRepository,
     CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
     MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
-    MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
+    MarketsTrendRepository, ObservationRepository, Pools, PushTicketRepository, RateRepository,
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
@@ -297,6 +297,7 @@ fn binary_work(
             pools,
             SessionLifetimes::STANDARD,
         )),
+        Arc::new(PushTicketRepository::new(pools)),
         Arc::new(SystemClock),
     )));
     jobs.push(Arc::new(ExpireDrafts::new(

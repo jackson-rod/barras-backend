@@ -9,7 +9,7 @@ mod push_ticket_store;
 mod settings_store;
 
 pub use account_details::AccountDetails;
-pub use device_token_store::{DeviceTokenStore, SessionToken, Targets};
+pub use device_token_store::{DeviceTokenStore, MOST_PHONES, SessionToken, Targets};
 pub use onboarding_store::OnboardingStore;
 pub use push_receipts::{PushReceipts, RECEIPTS_AT_ONCE};
 pub use push_sender::{PushMessage, PushSender};

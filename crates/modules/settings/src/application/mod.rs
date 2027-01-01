@@ -26,7 +26,7 @@ pub use get_settings::GetSettings;
 pub use keep_push_token::{KeepPushToken, KeepPushTokenInput};
 pub use list_options::{ListOptions, Options};
 pub use mark_tour_seen::{MarkTourSeen, MarkTourSeenInput};
-pub use prune_device_tokens::PruneDeviceTokens;
+pub use prune_device_tokens::{PruneDeviceTokens, PruneDeviceTokensOutput};
 pub use read_push_receipts::{ReadPushReceipts, ReadPushReceiptsOutput};
 pub use save_name::{SaveName, SaveNameInput};
 pub use save_step::{SaveStep, SaveStepInput};

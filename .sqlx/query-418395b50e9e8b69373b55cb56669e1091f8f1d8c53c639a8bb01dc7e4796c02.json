@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (SELECT n.enabled FROM barras.notification_preferences n\n                     WHERE n.user_id = $1 AND n.kind = $2) AS \"choice?\",\n                    (SELECT u.language FROM barras.user_settings u\n                     WHERE u.user_id = $1) AS \"language?\",\n                    coalesce(array_agg(d.session_id ORDER BY d.session_id), '{}') AS \"sessions!\",\n                    coalesce(array_agg(d.token ORDER BY d.session_id), '{}') AS \"tokens!\"\n             FROM (\n                 SELECT held.session_id, held.token\n                 FROM barras.device_tokens held\n                 JOIN barras.sessions s ON s.id = held.session_id\n                 WHERE held.user_id = $1\n                   AND s.revoked_at IS NULL\n                   AND s.created_at > $3\n                   AND s.last_used_at > $4\n                 ORDER BY s.last_used_at DESC, held.session_id\n                 LIMIT $5\n             ) AS d",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "choice?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "language?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "sessions!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "tokens!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "418395b50e9e8b69373b55cb56669e1091f8f1d8c53c639a8bb01dc7e4796c02"
+}

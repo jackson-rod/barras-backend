@@ -637,13 +637,14 @@ async fn barras_ingest_marks_an_alert_as_fired_and_changes_nothing_else_of_one()
 }
 
 #[tokio::test]
-async fn the_tickets_of_the_notifications_are_barras_ingest_s_alone_and_none_is_changed() {
+async fn the_tickets_of_the_notifications_are_barras_ingest_s_alone() {
     let staged = Staged::start().await;
     staged.ana();
     let mut api = staged.connect_as("barras_api").await;
     let read = reading(&mut api, "push_tickets").await;
     assert_eq!(read.as_deref(), Some(REFUSED));
-    assert_eq!(staged.changed_by_ingest("push_tickets"), "");
+    // The right that locking a row asks for; nothing writes it.
+    assert_eq!(staged.changed_by_ingest("push_tickets"), "sent_at");
 
     let pools = staged.pools_as("barras_ingest");
     let tickets = PushTicketRepository::new(&pools);

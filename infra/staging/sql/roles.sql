@@ -196,13 +196,14 @@ ORDER BY position
 \gexec
 
 -- The jobs and `notify` write the ticket of each notification sent, and one job reads its receipt and
--- forgets it (BAR-57 plan R11): barras_ingest keeps those rights alone, changes no ticket, and
--- barras_api does nothing with them. As above, a run before the migration that makes the table changes
+-- forgets it (BAR-57 plan R11): barras_ingest keeps those rights alone, and barras_api does nothing
+-- with them. No job changes a ticket: Postgres asks for the right to change a column of whoever locks a
+-- row, as the jobs do to pass over those that a purge holds. As above, a run before the migration that makes the table changes
 -- nothing.
 SELECT rights
 FROM unnest(ARRAY[
     'REVOKE ALL ON TABLE barras.push_tickets FROM barras_api, barras_ingest',
-    'GRANT SELECT, INSERT, DELETE ON TABLE barras.push_tickets TO barras_ingest'
+    'GRANT SELECT, INSERT, DELETE, UPDATE (sent_at) ON TABLE barras.push_tickets TO barras_ingest'
 ]) WITH ORDINALITY AS step (rights, position)
 WHERE to_regclass('barras.push_tickets') IS NOT NULL
 ORDER BY position

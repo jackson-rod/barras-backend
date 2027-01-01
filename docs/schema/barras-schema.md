@@ -113,7 +113,7 @@ The push token of each session, at most one: the session, which takes it along w
 
 ### push_tickets
 
-The notifications Expo's service took and whose receipt is still to be read, 24 hours at most ([ADR-0044](../adr/0044-push-notifications-through-expo.md); [BAR-57 plan](../plans/BAR-57-lists-and-alerts.md) R11): Expo's id, of 1 to 100 characters by a CHECK; the session it went to, which takes it along when it is deleted, and never the token; and a time just before the send, by which a token kept since is told from the one it went to. An index on the session serves the cascade, and one on the time and the id the job, which reads the oldest first. `barras_ingest` alone reads, adds and deletes; `barras_api` has no right on it.
+The notifications Expo's service took and whose receipt is still to be read, forgotten from 24 hours after the send on, by `read_push_receipts` every 15 minutes or, where Expo is not configured, by `prune_device_tokens` each day ([ADR-0044](../adr/0044-push-notifications-through-expo.md); [BAR-57 plan](../plans/BAR-57-lists-and-alerts.md) R11): Expo's id, of 1 to 100 characters by a CHECK; the session it went to, which takes it along when it is deleted, and never the token; and a time just before the send, by which a token kept since is told from the one it went to. An index on the session serves the cascade, and one on the time and the id the job, which reads the oldest first. `barras_ingest` alone reads, adds and deletes, and may change `sent_at`, which nothing does, since locking a row asks for it; `barras_api` has no right on the table.
 
 ## billing
 
@@ -237,7 +237,7 @@ The instruments of each list, by the place they are shown in, from 1 to 50 by a 
 
 ### price_alerts
 
-The prices a person on Pro asked to be told of, at most 50 waiting and 200 in all: the instrument, the price, over 0; the direction, `above` or `below`; the state, `waiting` or `fired`; when it was last turned on, before which no price fires it; and when it fired, which a CHECK holds to the fired ones. An index on the person, the time made and the id, the newest first, serves their list and the cascade that deletes them with the person; a partial one on the instrument and the time turned on, of the waiting alone, serves the job that fires them. The limits are counted under the lock of `watchlists`. `barras_ingest` reads the table and changes `state` and `fired_at` alone: its job `check_price_alerts` does, each minute.
+The prices a person on Pro asked to be told of, at most 50 waiting and 200 in all: the instrument, the price, over 0; the direction, `above` or `below`; the state, `waiting` or `fired`; when it was last turned on, before which no price fires it; and when it fired, which a CHECK holds to the fired ones. An index on the person, the time made and the id, the newest first, serves their list and the cascade that deletes them with the person; a partial one on the instrument and the time turned on, of the waiting alone, serves the job that fires them. The limits are counted under the lock of `watchlists`. `barras_ingest` reads the table and changes `state` and `fired_at` alone: its job `check_price_alerts` does, each minute, and it makes one wait again when Expo refused our credentials.
 
 ## news
 

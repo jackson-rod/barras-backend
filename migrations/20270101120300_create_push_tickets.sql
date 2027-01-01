@@ -1,6 +1,7 @@
 -- The notifications that Expo's service took and whose receipt is still to be read (BAR-57 plan R11;
 -- ADR-0044): barras-ingest writes one for each message, asks for its receipt from 15 minutes after the
--- send, and forgets it once read, or 24 hours after the send, when Expo no longer keeps it.
+-- send, and forgets it once read, or 24 hours after the send, when Expo no longer keeps it: at once
+-- while Expo is configured, within a day otherwise.
 
 CREATE TABLE barras.push_tickets (
     -- The one Expo gives, by which the receipt is asked for. It reaches no phone. At most 100
@@ -21,4 +22,4 @@ CREATE INDEX push_tickets_session_id_idx ON barras.push_tickets (session_id);
 CREATE INDEX push_tickets_sent_at_id_idx ON barras.push_tickets (sent_at, id);
 
 COMMENT ON TABLE barras.push_tickets IS
-    'The notifications Expo took whose receipt is still to be read, 24 hours at most.';
+    'The notifications Expo took whose receipt is still to be read, forgotten from 24 hours after the send on.';
