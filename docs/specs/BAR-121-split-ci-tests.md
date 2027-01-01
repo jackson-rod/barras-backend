@@ -41,7 +41,7 @@ after    test-parts 1/5 ─┐
 
 None: GitHub's standard runners are free for a public repository. Each part builds the tests again, which costs machine time and no wait.
 
-Reports pass between jobs as artifacts, kept for 1 day. They hold paths and line counts of public code.
+Reports pass between jobs as artifacts, kept for 7 days, so that a failed part can be run again alone. They hold paths and line counts of public code.
 
 ## 5. Done when
 
