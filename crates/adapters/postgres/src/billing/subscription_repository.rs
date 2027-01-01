@@ -78,7 +78,20 @@ impl SubscriptionStore for SubscriptionRepository {
 
     async fn readings(&self, users: &[UserId]) -> Result<HashMap<UserId, Reading>, BillingError> {
         let mut connection = self.pool.acquire().await.map_err(database)?;
-        held_readings(&mut connection, users).await
+        let held = held_readings(&mut connection, users).await?;
+        let asked = held.len();
+        let readings: HashMap<_, _> = held
+            .into_iter()
+            .filter_map(|(user, reading)| Some((user, reading?)))
+            .collect();
+        if readings.len() < asked {
+            // How many, never who.
+            tracing::warn!(
+                count = asked - readings.len(),
+                "the subscriptions of some people could not be read"
+            );
+        }
+        Ok(readings)
     }
 
     async fn customer(&self, user: UserId) -> Result<Option<Customer>, BillingError> {
@@ -257,15 +270,19 @@ async fn held_reading(
     connection: &mut PgConnection,
     user: UserId,
 ) -> Result<Option<Reading>, BillingError> {
-    Ok(held_readings(connection, &[user]).await?.remove(&user))
+    let held = held_readings(connection, &[user]).await?.remove(&user);
+    let unreadable = StoreError::Unreadable {
+        table: SUBSCRIPTIONS,
+    };
+    Ok(held.map(|reading| reading.ok_or(unreadable)).transpose()?)
 }
 
-/// The last reading of each of `users` that has one, in one query, so that each is whole while another
-/// is being written.
+/// The last reading of each of `users` that has one, `None` when it cannot be read, in one query, so
+/// that each is whole while another is being written.
 async fn held_readings(
     connection: &mut PgConnection,
     users: &[UserId],
-) -> Result<HashMap<UserId, Reading>, BillingError> {
+) -> Result<HashMap<UserId, Option<Reading>>, BillingError> {
     let users: Vec<Uuid> = users.iter().map(UserId::as_uuid).collect();
     let rows = sqlx::query_as!(
         ReadingRow,
@@ -282,10 +299,7 @@ async fn held_readings(
     .fetch_all(connection)
     .await
     .map_err(database)?;
-    let unreadable = || StoreError::Unreadable {
-        table: SUBSCRIPTIONS,
-    };
-    Ok(to_readings(rows).ok_or_else(unreadable)?)
+    Ok(to_readings(rows))
 }
 
 async fn replace(
@@ -380,22 +394,27 @@ struct ReadingRow {
     management_link: Option<String>,
 }
 
-/// The reading the rows of each customer hold; `None` when a row cannot be read. Somebody never read
-/// has no row.
-fn to_readings(rows: Vec<ReadingRow>) -> Option<HashMap<UserId, Reading>> {
+/// The reading the rows of each customer hold; `None` for a customer one of whose rows cannot be read.
+/// Somebody never read has no row.
+fn to_readings(rows: Vec<ReadingRow>) -> HashMap<UserId, Option<Reading>> {
     let mut readings = HashMap::new();
     for row in rows {
-        let reading = readings
+        let held = readings
             .entry(UserId::from_uuid(row.user_id))
-            .or_insert(Reading {
+            .or_insert(Some(Reading {
                 started_at: row.read_at,
                 subscriptions: Vec::new(),
-            });
-        if row.subscription_id.is_some() {
-            reading.subscriptions.push(to_subscription(row)?);
+            }));
+        if row.subscription_id.is_none() {
+            continue;
         }
+        let subscription = to_subscription(row);
+        *held = held.take().zip(subscription).map(|(mut reading, one)| {
+            reading.subscriptions.push(one);
+            reading
+        });
     }
-    Some(readings)
+    readings
 }
 
 fn to_subscription(row: ReadingRow) -> Option<Subscription> {
@@ -476,12 +495,13 @@ mod tests {
 
         let read = to_readings(rows);
 
-        assert_eq!(read, Some(HashMap::from([(one, two()), (other, single)])));
-        assert_eq!(to_readings(Vec::new()), Some(HashMap::new()));
+        let expected = HashMap::from([(one, Some(two())), (other, Some(single))]);
+        assert_eq!(read, expected);
+        assert_eq!(to_readings(Vec::new()), HashMap::new());
     }
 
     #[test]
-    fn a_row_with_a_value_its_type_refuses_is_unreadable() {
+    fn a_row_with_a_value_its_type_refuses_leaves_its_person_alone_unreadable() {
         let spoil: [fn(&mut ReadingRow); 6] = [
             |row| row.subscription_id = Some(String::new()),
             |row| row.state = Some("new".to_owned()),
@@ -491,10 +511,14 @@ mod tests {
             |row| row.gives_access = None,
         ];
         for spoil in spoil {
-            let mut rows = rows_of(UserId::generate(), &two());
-            spoil(&mut rows[1]);
+            // The first of the two, so that the readable one after it does not hide it.
+            let [spoiled, other] = [UserId::generate(), UserId::generate()];
+            let mut rows = rows_of(spoiled, &two());
+            spoil(&mut rows[0]);
+            rows.extend(rows_of(other, &two()));
 
-            assert_eq!(to_readings(rows), None);
+            let expected = HashMap::from([(spoiled, None), (other, Some(two()))]);
+            assert_eq!(to_readings(rows), expected);
         }
     }
 

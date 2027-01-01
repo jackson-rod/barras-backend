@@ -19,7 +19,8 @@ pub trait SubscriptionStore: Send + Sync {
     /// that a refresh right after a purchase sees Pro (BAR-54 plan R2).
     async fn reading(&self, user: UserId) -> Result<Option<Reading>, BillingError>;
 
-    /// The last reading of each of `users` that has one, in one query, whatever their number.
+    /// The last reading of each of `users` that has one, in one query, whatever their number. One that
+    /// cannot be read is left out, so that it takes nobody else's plan away.
     async fn readings(&self, users: &[UserId]) -> Result<HashMap<UserId, Reading>, BillingError>;
 
     async fn customer(&self, user: UserId) -> Result<Option<Customer>, BillingError>;
