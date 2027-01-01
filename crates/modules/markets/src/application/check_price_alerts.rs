@@ -71,30 +71,39 @@ impl CheckPriceAlerts {
             if stopped() {
                 break;
             }
-            let now = self.clock.now();
-            let fired = self.alerts.fire(batch, now).await?;
-            output.left -= batch.len();
-            output.fired += fired.len();
-            let to_tell: Vec<ReachedAlert> = batch
-                .iter()
-                .filter(|alert| fired.contains(&alert.id))
-                .cloned()
-                .collect();
-            let told = self.notices.send(&to_tell).await;
-            let (none_taken, untold) = (told.none_taken(), told.surely_untold());
-            output.add(told);
-            if untold {
-                let put_back = self.alerts.put_back(&to_tell, now).await?;
-                output.fired -= put_back;
-                output.left += put_back;
-                output.put_back = Some(put_back);
-            }
-            // What is marked is not sent again, so a service that is down must not take them all.
-            if none_taken {
+            if !self.tell(batch, output).await? {
                 break;
             }
         }
         Ok(())
+    }
+
+    /// Marks a batch and has its people told. Answers whether another may begin: what is marked is not
+    /// sent again, so a service that takes nothing must not take them all.
+    async fn tell(
+        &self,
+        batch: &[ReachedAlert],
+        output: &mut CheckPriceAlertsOutput,
+    ) -> Result<bool, MarketsError> {
+        let now = self.clock.now();
+        let fired = self.alerts.fire(batch, now).await?;
+        output.left -= batch.len();
+        output.fired += fired.len();
+        let to_tell: Vec<ReachedAlert> = batch
+            .iter()
+            .filter(|alert| fired.contains(&alert.id))
+            .cloned()
+            .collect();
+        let told = self.notices.send(&to_tell).await;
+        let (none_taken, untold) = (told.none_taken(), told.surely_untold());
+        output.add(told);
+        if untold {
+            let put_back = self.alerts.put_back(&to_tell, now).await?;
+            output.fired -= put_back;
+            output.left += put_back;
+            output.put_back = Some(put_back);
+        }
+        Ok(!none_taken)
     }
 }
 
