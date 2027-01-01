@@ -153,5 +153,8 @@ async fn whoever_loses_pro_is_refused_and_finds_the_records_on_coming_back() {
         let refused = app.send("GET", path, &lite, None).await;
         assert_error(&refused, 403, "PLAN_REQUIRED");
     }
-    assert_eq!(app.get(&ana, "/watchlists").await["lists"], json!([list]));
+    app.postgres
+        .psql("UPDATE barras.subscriptions SET gives_access = true");
+    let back = app.sign_in(ANA).await;
+    assert_eq!(app.get(&back, "/watchlists").await["lists"], json!([list]));
 }
