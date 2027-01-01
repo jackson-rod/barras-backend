@@ -718,7 +718,8 @@ async fn a_ticket_that_another_transaction_holds_is_neither_forgotten_nor_pruned
         stored.tickets.forget(&named).await.unwrap();
         stored.tickets.prune(now()).await.unwrap()
     };
-    let pruned = tokio::time::timeout(std::time::Duration::from_secs(5), done).await;
+    // Wide, so that a slow machine passes: the lock is held until after it, however long it is.
+    let pruned = tokio::time::timeout(std::time::Duration::from_secs(30), done).await;
 
     purge.rollback().await.unwrap();
     assert_eq!(pruned.expect("it waited for the purge"), 1);
