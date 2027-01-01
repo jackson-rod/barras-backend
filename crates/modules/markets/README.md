@@ -17,7 +17,8 @@ answers. Each handler calls one use case. Every route is signed in: each names `
 kernel's catalog, or `markets:write`, and sits behind the bearer guard, which answers 401
 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
 unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
-the node (ADR-0062). None needs a plan feature to be reached; the bars judge the plan by the range,
+the node (ADR-0062). The trend history alone needs a plan feature to be reached, `FULL_HISTORY`,
+without which the guard answers 403 `PLAN_REQUIRED`; the bars judge the plan by what is asked,
 and the trends, with the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
@@ -28,6 +29,7 @@ and the trends, with the `trend` of a page, show more or less of the ranking by 
 | `GET /api/v1/markets/popular` | `markets:read` | `ListPopular` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}` | `markets:read` | `GetMarket` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/markets/{instrumentId}/bars` | `markets:read` | `GetBars` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
+| `GET /api/v1/markets/{instrumentId}/trend-history` | `markets:read`, `FULL_HISTORY` | `GetTrendHistory` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `GET /api/v1/trends` | `markets:read` | `ListTrends` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
@@ -51,10 +53,20 @@ only when the page shows one (BAR-37 plan R7). Its `trend` is `{ rank, score, re
 or `null` when the last ranking lacks the instrument or is 24 hours old, it was delisted since, or
 it is ranked past the 8 first and the plan lacks `ALL_SUGGESTIONS` (BAR-38 plan R11 to R13).
 
-The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day.
-They answer the `currency`, the `interval` and every bar of the range at once, with no cursor.
-`month` and `year` need `FULL_HISTORY`, without which the answer is `PLAN_REQUIRED`, whether or not
-the instrument exists (BAR-36 plan R4).
+The bars take `range`, required: `day`, 1 minute each; `week` and `month`, 1 hour; `year`, 1 day;
+and `all`, every day there is, 1 day each while they reach back 1,000 days at most, today among them,
+and 1 week each past that. With `month` alone goes `before`, a day of Bogotá: the hours of the 30 days
+that end where it starts, up to tomorrow and at most 2 years back. A `before` that breaks its rule, or
+comes with another range, is a field of `VALIDATION_FAILED`.
+They answer the `currency`, the `interval`, `1m`, `1h`, `1d` or `1w`, and every bar at once, with no
+cursor. `year`, `all` and `before` need `FULL_HISTORY`, without which the answer is `PLAN_REQUIRED`,
+whether or not the instrument exists (BAR-36 plan R4; BAR-56 plan R1 to R3).
+
+The trend history takes `range`, required: `week` and `month`, a point an hour; `year`, one a day of
+Bogotá. It answers the `interval`, `1h` or `1d`; the `points`, the oldest first, each with
+`startsAt`, `rank` and `score`, a day's being its best rank and the highest score it had there; and
+always `disclaimer`, `INFORMATIONAL_ONLY`. An hour or a day in which the instrument was not ranked has
+no point (BAR-56 plan R7).
 
 The trends answer `items`, each the `instrument`, its `quote` and its `sparkline` as Mercados' list has
 them, with its `rank`, its `score` and its `reasons`; `more`; `computedAt`, `null` when nothing is
@@ -86,8 +98,10 @@ of the source `MARKET_SOURCE_FAILED`.
   what the plan shows, whether the person starred
   it, its newest headlines, and the attributions of what it shows. The headlines are read beside the
   rest, and a read of them that fails is `MARKETS_UNAVAILABLE`; an unknown id is not found all the same.
-- `GetBars`: the bars of an instrument, listed or delisted, over a range back from now, in its
-  currency. It judges the plan before it reads anything.
+- `GetBars`: the bars of an instrument, listed or delisted, of a `Chart`, in its currency. It judges
+  the plan, then the day a past month ends at, and both before it reads anything.
+- `GetTrendHistory`: where an instrument, listed or delisted, was in the trends over a range back from
+  now. Its route asks for the plan.
 - `GetPrices`: of each instrument given, its source, its price in force, if any, and what it closed each day
   given at, in one read. No route calls it: capital values with it what a person holds (ADR-0049).
 - `GetDayCloses`: what each instrument closed a day of Bogotá at, by its last minute bar of the 7 days that end with
@@ -117,8 +131,9 @@ answers what was left out, for its caller to log by its code.
 - `RecordMinuteBars`: each pair's last 3 closed minutes, read one pair after the other and written
   at once (R4).
 - `KeepBars`: reads what is stored before it writes anything; writes the last 3 hours and the last
-  2 Bogotá days of each pair; then mends what is missing, every pair's minutes and hours, then
-  every pair's days (R5, R6). An interval whose stored bars end before those newest ones gets them
+  2 Bogotá days of each pair; then brings what is missing after the bars of each pair; then goes on
+  with the first fill, the old minutes, hours and days, a page of each pair in turn, `OLD_PAGES` a run
+  at most and none in the last 10 minutes of the hour (R5, R6; BAR-56 plan R4, R5). An interval whose stored bars end before those newest ones gets them
   from the mending alone, in order, since its last bar may be partial. A page that fails ends its
   interval for the run, never skipped, so a run cut anywhere leaves what the next one goes on from.
 - `PruneBars`: deletes the bars too old to be kept, a delisted instrument's too, then the hours of the
@@ -164,14 +179,16 @@ for whole.
 - `TrendStore`: `activity`, what a score is made from but the news, of each listed instrument whose
   quote is of after a time, in one query; `replace`, the ranking in place of the last one, and as its
   hour's when that has none, in one step that no other replacement crosses, answering the last top;
-  `list`, the first of the ranking, without those delisted since; and `prune_history`, the hours
-  before a time (BAR-38 plan R4 to R6).
+  `list`, the first of the ranking, without those delisted since; `history`, an instrument's place in
+  each hour or day of a span, in one query (BAR-56 plan R7); and `prune_history`, the hours before a
+  time (BAR-38 plan R4 to R6).
 - `TrendPublisher`: `publish`, the top, to everyone who subscribes to the trends. `barras-ingest`
   sends it through Valkey, as the realtime gateway's `TrendsTop`.
 - `BarStore`: `save`, many bars in one step, each in place of the one of its key; `coverage`, of
-  each instrument and interval the count up to 1,000, the oldest, and the newest before a recent
-  hole (R6), in one query; `series`, an instrument's bars of an interval after a time, with its
-  currency, or none when no instrument has the id; `closes`, the
+  each instrument and interval the oldest, and the newest before a recent
+  hole (R6), in one query; `series`, an instrument's bars of an interval in a span, with its
+  currency, or none when no instrument has the id; `whole_series`, every day of it, by weeks once the
+  oldest is too far back, in one query; `closes`, the
   close of each instrument's last bar of an interval within a day of Bogotá, in one query on the
   primary; `instruments`, those that have a bar; and `prune`, an instrument's bars
   of an interval before a time.
@@ -241,13 +258,17 @@ The quotes and the bars (BAR-34 plan S2), all pure, none of them reading a clock
   dated more than 5 minutes ahead of now, which it is given, or more than 7 days behind it.
 - `Throttle`: at most one quote of an instrument every 250 ms, the newest (R11).
 - `BarInterval`: `1m`, `1h` and `1d`, with how long each is kept; and `Bar`, whose open and close
-  are between its low and its high; `InstrumentBar` is one with its instrument's id, and `BarSeries`
-  many of one interval, with their currency.
-- `BarRange`: `day`, `week`, `month` and `year`, each with its interval, the time its bars start
-  after, and the feature it needs, if any (BAR-36 plan R4).
-- `bogota_days`: the bars of Bogotá's days, built from hours (R5); and `span_of`, the instants of one.
-- `BarCoverage`: from the count, the oldest and the newest of the stored bars, the pages of the
-  source that bring the missing ones (R6).
+  are between its low and its high; `InstrumentBar` is one with its instrument's id. `BarSeries` is
+  what a chart draws: many `SeriesBar`s of one `SeriesInterval`, a `BarInterval` or the week, `1w`,
+  which no bar is kept for, with their currency.
+- `BarRange`: `day`, `week`, `month`, `year` and `all`, each with the feature it needs, if any.
+- `Chart`: a range, or the month before a day; at a given time, the interval and the span of its bars,
+  or that it is of every day (BAR-56 plan R1 to R3).
+- `bogota_days`: the bars of Bogotá's days, built from hours (R5); and `closing_span_of`, the instants
+  among which the last bar closes one.
+- `BarCoverage`: from the oldest and the newest of the stored bars, the pages of the source that bring
+  the missing ones (R6), back to `BarInterval::filled_from`: the 1,000th minute, the 2 years of hours
+  that are kept, and every day since 2011-08-01 (BAR-56 plan R4).
 
 The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no person:
 
@@ -265,12 +286,15 @@ The trends (BAR-32 spec §3.11; BAR-38 plan R1 to R4), pure too, and of no perso
   `QuotedInstrument` with its trend, if any, as its page shows it.
 - `trend::current_after`: 24 hours before now, after which a quote, a headline or a ranking counts
   (R12).
+- `TrendRange`: `week`, `month` and `year`, each with its interval and the span of its points; and
+  `TrendHistory`, many `TrendPoint`s, a start with a rank and a score (BAR-56 plan R7).
 - `trend::oldest_hour_kept`: the hour 400 days before now, before which the history is pruned.
 
 ## Errors
 
 `MarketsError`, in `src/domain/errors.rs`: `INSTRUMENT_NOT_FOUND`; `PLAN_REQUIRED`, the kernel's
-code, of a range the plan lacks; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star; the store's,
+code, of a chart the plan lacks; `VALIDATION_FAILED`, of the day a past month ends at, whose field the
+HTTP adapter names; `FAVORITE_LIMIT_REACHED`, 409, of the 51st star; the store's,
 `MARKETS_UNAVAILABLE`; and the source's, `MARKET_SOURCE_FAILED`, which no route returns.
 
 A domain type's constructor returns its own error, with no code, naming the rule broken and never

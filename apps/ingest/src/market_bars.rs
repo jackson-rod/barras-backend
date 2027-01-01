@@ -32,7 +32,8 @@ const READING: &str = "bars";
 /// starts without the one that just closed, which would leave a gap until the next run.
 const AFTER_THE_HOUR: time::Duration = time::Duration::seconds(10);
 
-/// Writes the newest hours and days of each pair of Bitstamp, and mends the gaps, every hour.
+/// Writes the newest hours and days of each pair of Bitstamp, mends the gaps, and goes on with the
+/// first fill, every hour.
 pub struct KeepMarketBars {
     instruments: ListSourcedInstruments,
     clock: Arc<dyn Clock>,
@@ -53,6 +54,7 @@ impl KeepMarketBars {
                 source,
                 bars,
                 clock,
+                old_pages: KeepBars::OLD_PAGES,
             },
         }
     }

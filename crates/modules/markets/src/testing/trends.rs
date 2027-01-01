@@ -1,12 +1,12 @@
 //! The fakes of the trends: Mercados' own fake keeps the ranking, over what it holds; and the
 //! news and the publisher of a run.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use barras_kernel::InstrumentId;
+use barras_kernel::{InstrumentId, bogota_date, bogota_midnight};
 use time::OffsetDateTime;
 
 use super::market_data::{each_once, lock};
@@ -14,6 +14,7 @@ use super::{FakeMarkets, Outage};
 use crate::domain::bar_interval::BarInterval;
 use crate::domain::errors::MarketsError;
 use crate::domain::trend::{TOP, Trend, TrendActivity, TrendListing, TrendRanking, TrendsTop};
+use crate::domain::trend_history::TrendPoint;
 use crate::ports::{HeadlineCounts, TrendPublisher, TrendStore};
 
 /// The last ranking and those of the hours, in memory.
@@ -100,6 +101,42 @@ impl TrendStore for FakeMarkets {
             is_listed.then_some(TrendListing { listing, trend })
         });
         Ok(listed.take(limit as usize).collect())
+    }
+
+    async fn history(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        starts: Range<OffsetDateTime>,
+    ) -> Result<Option<Vec<TrendPoint>>, MarketsError> {
+        self.instruments.outage.check()?;
+        if self.instruments.entry(instrument).is_none() {
+            return Ok(None);
+        }
+        let mut points: BTreeMap<OffsetDateTime, TrendPoint> = BTreeMap::new();
+        for (hour, ranking) in lock(&self.trends.hours).iter() {
+            let one = ranking
+                .items
+                .iter()
+                .find(|one| one.instrument == instrument);
+            let Some(one) = one.filter(|_| starts.contains(hour)) else {
+                continue;
+            };
+            let starts_at = match interval {
+                BarInterval::Minute | BarInterval::Hour => *hour,
+                BarInterval::Day => bogota_midnight(bogota_date(*hour)),
+            };
+            let point = TrendPoint {
+                starts_at,
+                rank: one.rank,
+                score: one.score,
+            };
+            let best = points.entry(starts_at).or_insert(point);
+            if (point.rank, best.score) < (best.rank, point.score) {
+                *best = point;
+            }
+        }
+        Ok(Some(points.into_values().collect()))
     }
 
     async fn prune_history(&self, before: OffsetDateTime) -> Result<u64, MarketsError> {

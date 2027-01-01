@@ -1,0 +1,19 @@
+{
+  "origin": "Captured from https://www.bitstamp.net/api/v2/ohlc/btcusd/ on 2026-12-27 (UTC), whole: the pair's first hours, 3 of them without a trade.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/ohlc/btcusd/",
+        "query": "step=3600&limit=5&end=1313679600"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "first_hours.json"
+      }
+    }
+  ]
+}

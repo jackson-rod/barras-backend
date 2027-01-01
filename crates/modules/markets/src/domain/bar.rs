@@ -35,20 +35,27 @@ pub struct Bar {
     figures: BarFigures,
 }
 
+impl BarFigures {
+    fn within_their_range(self) -> Result<Self, BarError> {
+        let range = self.low..=self.high;
+        if range.contains(&self.open) && range.contains(&self.close) {
+            Ok(self)
+        } else {
+            Err(BarError::OutsideItsRange)
+        }
+    }
+}
+
 impl Bar {
     pub fn new(
         interval: BarInterval,
         starts_at: OffsetDateTime,
         figures: BarFigures,
     ) -> Result<Self, BarError> {
-        let range = figures.low..=figures.high;
-        if !range.contains(&figures.open) || !range.contains(&figures.close) {
-            return Err(BarError::OutsideItsRange);
-        }
         Ok(Self {
             interval,
             starts_at,
-            figures,
+            figures: figures.within_their_range()?,
         })
     }
 
@@ -72,13 +79,65 @@ pub struct InstrumentBar {
     pub bar: Bar,
 }
 
+/// How long each bar of a chart lasts: as the kept bars do, or a week, which no bar is kept for and
+/// a read makes of its days (BAR-56 plan R2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeriesInterval {
+    Kept(BarInterval),
+    /// A week of Bogotá, from its Monday.
+    Week,
+}
+
+impl SeriesInterval {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Kept(interval) => interval.code(),
+            Self::Week => "1w",
+        }
+    }
+}
+
+/// A bar of a chart, whose series says how long it lasts: its open and its close are between its low
+/// and its high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeriesBar {
+    starts_at: OffsetDateTime,
+    figures: BarFigures,
+}
+
+impl SeriesBar {
+    pub fn new(starts_at: OffsetDateTime, figures: BarFigures) -> Result<Self, BarError> {
+        Ok(Self {
+            starts_at,
+            figures: figures.within_their_range()?,
+        })
+    }
+
+    pub fn starts_at(&self) -> OffsetDateTime {
+        self.starts_at
+    }
+
+    pub fn figures(&self) -> BarFigures {
+        self.figures
+    }
+}
+
+impl From<Bar> for SeriesBar {
+    fn from(bar: Bar) -> Self {
+        Self {
+            starts_at: bar.starts_at,
+            figures: bar.figures,
+        }
+    }
+}
+
 /// An instrument's bars of an interval, the oldest first: what a chart draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BarSeries {
     /// The instrument's, in which the prices are.
     pub currency: Currency,
-    pub interval: BarInterval,
-    pub bars: Vec<Bar>,
+    pub interval: SeriesInterval,
+    pub bars: Vec<SeriesBar>,
 }
 
 /// What an instrument closed a day of Bogotá at: the close of its last bar that starts within it.
@@ -129,6 +188,7 @@ mod tests {
                 (BarInterval::Hour, START)
             );
             assert_eq!(bar.figures(), figures(prices));
+            assert_eq!(SeriesBar::new(START, figures(prices)), Ok(bar.into()));
         }
     }
 
@@ -143,6 +203,16 @@ mod tests {
         ] {
             let bar = Bar::new(BarInterval::Hour, START, figures(prices));
             assert_eq!(bar, Err(BarError::OutsideItsRange), "{prices:?}");
+            let bar = SeriesBar::new(START, figures(prices));
+            assert_eq!(bar, Err(BarError::OutsideItsRange), "{prices:?}");
         }
+    }
+
+    #[test]
+    fn a_chart_s_interval_is_a_kept_one_or_the_week() {
+        let kept = BarInterval::ALL.map(|interval| SeriesInterval::Kept(interval).code());
+        assert_eq!(kept, ["1m", "1h", "1d"]);
+        assert_eq!(SeriesInterval::Week.code(), "1w");
+        assert!(BarInterval::parse("1w").is_err());
     }
 }

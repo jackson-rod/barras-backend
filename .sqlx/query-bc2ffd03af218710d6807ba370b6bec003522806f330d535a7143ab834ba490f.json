@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT instrument.currency,\n                      COALESCE(oldest.starts_at < $3, false) AS \"weekly!\",\n                      bar.starts_at AS \"starts_at?\", bar.open AS \"open?\", bar.high AS \"high?\",\n                      bar.low AS \"low?\", bar.close AS \"close?\", bar.volume AS \"volume?\"\n               FROM barras.instruments AS instrument\n               LEFT JOIN LATERAL (\n                   SELECT day.starts_at\n                   FROM barras.market_bars AS day\n                   WHERE day.instrument_id = instrument.id AND day.interval = $2\n                   ORDER BY day.starts_at\n                   LIMIT 1\n               ) AS oldest ON true\n               LEFT JOIN LATERAL (\n                   SELECT CASE WHEN oldest.starts_at < $3\n                               THEN date_trunc('week', day.starts_at, 'America/Bogota')\n                               ELSE day.starts_at\n                          END AS starts_at,\n                          (array_agg(day.open ORDER BY day.starts_at))[1] AS open,\n                          max(day.high) AS high,\n                          min(day.low) AS low,\n                          (array_agg(day.close ORDER BY day.starts_at DESC))[1] AS close,\n                          sum(day.volume) AS volume\n                   FROM barras.market_bars AS day\n                   WHERE day.instrument_id = instrument.id AND day.interval = $2\n                   GROUP BY 1\n               ) AS bar ON true\n               WHERE instrument.id = $1\n               ORDER BY bar.starts_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "currency"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "weekly!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "open?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "high?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "low?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "close?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "volume?",
+        "type_info": "Numeric",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "bc2ffd03af218710d6807ba370b6bec003522806f330d535a7143ab834ba490f"
+}

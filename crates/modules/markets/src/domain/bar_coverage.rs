@@ -5,9 +5,6 @@ use time::{Duration, OffsetDateTime};
 
 use super::bar_interval::BarInterval;
 
-/// The bars of an interval that an instrument has at least, once filled.
-pub const FILLED: u32 = 1_000;
-
 /// What is stored of an instrument's bars of an interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarCoverage {
@@ -16,12 +13,10 @@ pub struct BarCoverage {
     pub stored: Option<StoredBars>,
 }
 
-/// How many bars are stored, counted up to `FILLED`, since no decision needs more; the start of the
-/// oldest; and that of the newest, or of the last before the oldest recent hole when there is one, so
-/// that what lies after the hole hides it from no run (R6).
+/// The start of the oldest bar stored; and that of the newest, or of the last before the oldest recent
+/// hole when there is one, so that what lies after the hole hides it from no run (R6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoredBars {
-    pub count: u32,
     pub oldest: OffsetDateTime,
     pub newest: OffsetDateTime,
 }
@@ -33,8 +28,9 @@ pub struct StoredBars {
 pub struct MissingPages {
     /// From the newest stored bar, read again since it may be partial, to now: the oldest first.
     pub newer: Vec<BarPage>,
-    /// Before the oldest stored bar, or from now when none is: the newest first. An empty answer
-    /// ends them: the pair was not listed before.
+    /// From the oldest stored bar, or from now when none is, back to where the first fill begins:
+    /// the newest first. An empty answer ends them for the run: the pair was not listed before
+    /// (BAR-56 plan R4).
     pub older: Vec<BarPage>,
 }
 
@@ -68,33 +64,18 @@ impl BarCoverage {
     }
 
     pub fn missing(&self, now: OffsetDateTime) -> MissingPages {
-        let step = self.interval.duration();
         let due = self.interval.newest_start(now);
-        let Some(stored) = self.stored else {
-            return MissingPages {
-                newer: Vec::new(),
-                older: self.older(due, FILLED, now),
-            };
-        };
         let mut newer = Vec::new();
-        let mut count = stored.count;
-        if self.is_behind(now) {
-            newer = self.pages(stored.newest, due, now);
-            newer.reverse();
-            count = count.saturating_add(steps(stored.newest, due, step));
+        let mut last_missing = due;
+        if let Some(stored) = self.stored {
+            last_missing = stored.oldest - self.interval.duration();
+            if self.is_behind(now) {
+                newer = self.pages(stored.newest, due, now);
+                newer.reverse();
+            }
         }
-        MissingPages {
-            newer,
-            older: self.older(stored.oldest - step, FILLED.saturating_sub(count), now),
-        }
-    }
-
-    /// The pages of `count` bars, the last one starting at `last`.
-    fn older(&self, last: OffsetDateTime, count: u32, now: OffsetDateTime) -> Vec<BarPage> {
-        if count == 0 {
-            return Vec::new();
-        }
-        self.pages(last - self.interval.duration() * (count - 1), last, now)
+        let older = self.pages(self.interval.filled_from(now), last_missing, now);
+        MissingPages { newer, older }
     }
 
     /// The pages from the bar that starts at `first` to the one that starts at `last`, the newest
@@ -167,7 +148,6 @@ mod tests {
         BarCoverage {
             interval,
             stored: Some(StoredBars {
-                count,
                 oldest: newest - interval.duration() * (count - 1),
                 newest,
             }),
@@ -189,34 +169,56 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_first_fill_of_the_minutes_and_of_the_hours_is_a_page_of_1000_from_now() {
-        for (interval, end) in [
-            (BarInterval::Minute, datetime!(2026-12-21 15:06 UTC)),
-            (BarInterval::Hour, datetime!(2026-12-21 15:00 UTC)),
-        ] {
-            let missing = empty(interval).missing(NOW);
-            assert_eq!(missing.older, [page(interval, end, 1_000)]);
-            assert_eq!(missing.newer, []);
+    /// The coverage of every bar of the first fill up to the newest due.
+    fn filled(interval: BarInterval) -> BarCoverage {
+        BarCoverage {
+            interval,
+            stored: Some(StoredBars {
+                oldest: interval.filled_from(NOW),
+                newest: interval.newest_start(NOW),
+            }),
         }
     }
 
     #[test]
-    fn the_first_fill_of_the_days_is_25_pages_of_hours_each_ending_with_a_bogota_day() {
+    fn the_first_fill_of_the_minutes_is_1000_and_that_of_the_hours_their_2_years() {
+        let minutes = empty(BarInterval::Minute).missing(NOW);
+        let end = datetime!(2026-12-21 15:06 UTC);
+        assert_eq!(minutes.older, [page(BarInterval::Minute, end, 1_000)]);
+        assert_eq!(minutes.newer, []);
+
+        // 730 days and the hour under way: 17,521.
+        let hours = empty(BarInterval::Hour).missing(NOW).older;
+        let end = datetime!(2026-12-21 15:00 UTC);
+        assert_eq!(hours.len(), 18);
+        for (index, read) in (0_i32..).zip(&hours[..17]) {
+            let end = end - Duration::hours(1_000) * index;
+            assert_eq!(*read, page(BarInterval::Hour, end, 1_000));
+        }
+        let last = page(BarInterval::Hour, end - Duration::hours(17_000), 521);
+        assert_eq!(hours[17], last);
+        assert_eq!(last.start(), datetime!(2024-12-21 15:00 UTC));
+    }
+
+    #[test]
+    fn the_first_fill_of_the_days_is_pages_of_hours_each_of_whole_bogota_days_back_to_2011() {
         let older = empty(BarInterval::Day).missing(NOW).older;
-        assert_eq!(older.len(), 25);
+        // 5,622 days, today's among them.
+        assert_eq!(older.len(), 141);
         // 39 whole days, and today's 11 hours so far.
         let current_hour = datetime!(2026-12-21 15:00 UTC);
         assert_eq!(
             older[0],
             page(BarInterval::Hour, current_hour, 39 * 24 + 11)
         );
-        for (index, read) in (1_u32..).zip(&older[1..]) {
+        for (index, read) in (1_u32..).zip(&older[1..140]) {
             let end = datetime!(2026-12-21 04:00 UTC)
                 - Duration::days(39)
                 - Duration::days(40) * (index - 1);
             assert_eq!(*read, page(BarInterval::Hour, end, 960));
         }
+        assert_eq!(older[140].start(), datetime!(2011-08-01 05:00 UTC));
+        assert_eq!(older[140].limit, 22 * 24);
     }
 
     #[test]
@@ -236,9 +238,14 @@ mod tests {
 
     #[test]
     fn a_page_of_days_that_ends_yesterday_is_whole() {
-        let one_day_short = covered(BarInterval::Day, 999, 0).missing(NOW);
-        let end = TODAY - Duration::days(998) - Duration::HOUR;
-        assert_eq!(one_day_short.older, [page(BarInterval::Hour, end, 24)]);
+        let mut one_day_short = filled(BarInterval::Day);
+        let first = datetime!(2011-08-02 05:00 UTC);
+        if let Some(stored) = &mut one_day_short.stored {
+            stored.oldest = first;
+        }
+        let end = first - Duration::HOUR;
+        let older = one_day_short.missing(NOW).older;
+        assert_eq!(older, [page(BarInterval::Hour, end, 24)]);
     }
 
     #[test]
@@ -248,9 +255,15 @@ mod tests {
             (BarInterval::Hour, 2),
             (BarInterval::Day, 1),
         ] {
-            let missing = covered(interval, 1_000, reached).missing(NOW);
-            assert_eq!(missing, MissingPages::default(), "{interval:?}");
-            let missing = covered(interval, 1_000, reached + 1).missing(NOW);
+            let behind = |steps| {
+                let mut coverage = filled(interval);
+                if let Some(stored) = &mut coverage.stored {
+                    stored.newest -= interval.duration() * steps;
+                }
+                coverage.missing(NOW)
+            };
+            assert_eq!(behind(reached), MissingPages::default(), "{interval:?}");
+            let missing = behind(reached + 1);
             assert_eq!((missing.newer.len(), missing.older.len()), (1, 0));
         }
     }
@@ -283,42 +296,29 @@ mod tests {
     }
 
     #[test]
-    fn an_instrument_with_too_few_bars_gets_those_before_its_oldest() {
-        let missing = covered(BarInterval::Hour, 3, 0).missing(NOW);
-        let end = datetime!(2026-12-21 12:00 UTC);
-        assert_eq!(missing.older, [page(BarInterval::Hour, end, 997)]);
-        assert_eq!(missing.newer, []);
+    fn what_is_before_the_oldest_is_brought_back_to_where_the_first_fill_begins() {
+        // However many they are, and whether or not a gap follows them.
+        for behind in [0, 99] {
+            let missing = covered(BarInterval::Hour, 3, behind).missing(NOW);
+            let end = datetime!(2026-12-21 12:00 UTC) - Duration::hours(1) * behind;
+            assert_eq!(missing.older[0], page(BarInterval::Hour, end, 1_000));
+            let first = missing.older[missing.older.len() - 1].start();
+            assert_eq!(first, datetime!(2024-12-21 15:00 UTC));
+        }
     }
 
     #[test]
-    fn the_bars_of_a_gap_count_among_the_1000() {
-        let older = |behind| {
-            covered(BarInterval::Hour, 900, behind)
-                .missing(NOW)
-                .older
-                .iter()
-                .map(|page| page.limit)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(older(0), [100]);
-        assert_eq!(older(99), [1]);
-        assert_eq!(older(100), []);
-    }
-
-    #[test]
-    fn no_minute_before_the_30_days_is_asked_for_to_make_1000() {
-        let month = 30 * 24 * 60;
+    fn no_minute_is_asked_for_before_the_1000th_however_few_are_stored() {
+        // Ten bars over a month, with holes between them.
         let newest = BarInterval::Minute.newest_start(NOW);
         let coverage = BarCoverage {
             interval: BarInterval::Minute,
             stored: Some(StoredBars {
-                count: 10,
-                oldest: newest - Duration::MINUTE * (month - 1),
+                oldest: newest - Duration::days(29),
                 newest,
             }),
         };
-        let last_kept = page(BarInterval::Minute, newest - Duration::days(30), 1);
-        assert_eq!(coverage.missing(NOW).older, [last_kept]);
+        assert_eq!(coverage.missing(NOW), MissingPages::default());
     }
 
     #[test]

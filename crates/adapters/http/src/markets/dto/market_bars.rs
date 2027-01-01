@@ -1,13 +1,16 @@
-//! `BarsQuery` and `MarketBars`: the range a chart asks for, and its bars (BAR-32 spec §3.8).
+//! `BarsQuery` and `MarketBars`: which bars a chart asks for, and they (BAR-32 spec §3.8;
+//! BAR-56 plan R1 to R3).
 
 use barras_markets::domain::bar;
 use barras_markets::domain::bar_range::BarRange;
+use barras_markets::domain::chart::Chart;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::error::ApiError;
-use crate::refusals::Refusals;
+use crate::extract::{IS_NOT_ACCEPTED, IS_NOT_VALID};
+use crate::refusals::{Refusals, date};
 use crate::timestamp::Timestamp;
 
 /// How far back a chart goes.
@@ -16,15 +19,37 @@ use crate::timestamp::Timestamp;
 pub(crate) struct BarsQuery {
     #[garde(skip)]
     range: Option<String>,
+    #[garde(skip)]
+    before: Option<String>,
 }
 
+const BEFORE: &str = "before";
+
 impl BarsQuery {
-    pub(crate) fn into_range(self) -> Result<BarRange, ApiError> {
+    /// The chart asked for. `before` goes with a month alone, and is judged as a date here; whether
+    /// the day is one it may be takes the clock, so the use case says.
+    pub(crate) fn into_chart(self) -> Result<Chart, ApiError> {
         let mut refusals = Refusals::default();
         let range = refusals
             .require("range", self.range)
             .and_then(|range| refusals.code::<BarRange>("range", &range));
-        refusals.finish(range)
+        let before = refusals.optional(self.before, |refusals, text| date(refusals, BEFORE, text));
+        let chart = match (range, before.flatten()) {
+            (Some(BarRange::Month), Some(day)) => Some(Chart::MonthBefore(day)),
+            (Some(range), Some(_)) => {
+                refusals.refuse(BEFORE, IS_NOT_ACCEPTED);
+                Some(Chart::Back(range))
+            }
+            (range, _) => range.map(Chart::Back),
+        };
+        refusals.finish(chart)
+    }
+
+    /// The answer to a `before` that the use case refused.
+    pub(crate) fn before_not_valid() -> ApiError {
+        let mut refusals = Refusals::default();
+        refusals.refuse(BEFORE, IS_NOT_VALID);
+        refusals.into_error()
     }
 }
 
@@ -35,8 +60,9 @@ pub(crate) struct MarketBars {
     /// The currency of the prices.
     #[schema(pattern = "^[A-Z]{3}$")]
     currency: String,
-    /// How long each bar lasts: `1m`, `1h` or `1d`, a day of Bogotá.
-    #[schema(pattern = "^1[mhd]$")]
+    /// How long each bar lasts: `1m`; `1h`; `1d`, a day of Bogotá; or `1w`, a week of Bogotá from
+    /// its Monday, whose last one is of the days so far.
+    #[schema(pattern = "^1[mhdw]$")]
     interval: String,
     /// The bars, the oldest first. An interval without trades may have none.
     #[schema(max_items = 1440)]
@@ -73,8 +99,8 @@ impl From<bar::BarSeries> for MarketBars {
     }
 }
 
-impl From<&bar::Bar> for MarketBar {
-    fn from(bar: &bar::Bar) -> Self {
+impl From<&bar::SeriesBar> for MarketBar {
+    fn from(bar: &bar::SeriesBar) -> Self {
         let figures = bar.figures();
         Self {
             starts_at: bar.starts_at().into(),

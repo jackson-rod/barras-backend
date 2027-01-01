@@ -136,7 +136,7 @@ async fn stream(name: &str, mut connections: Vec<Value>) -> RecordedStream {
 }
 
 /// Bitstamp's API, which answers each of `exchanges`, a path with its query and a body, once. An
-/// exchange without a body is a 404.
+/// exchange without a body is a 404, and one whose body is `null` a 500.
 async fn api(name: &str, exchanges: Vec<(String, Option<Value>)>) -> RecordedSource {
     let mut folder = SeedFolder::new(env!("CARGO_TARGET_TMPDIR"), name);
     let mut recorded = Vec::new();
@@ -151,6 +151,7 @@ async fn api(name: &str, exchanges: Vec<(String, Option<Value>)>) -> RecordedSou
         }
         let response = match body {
             None => json!({ "status": 404 }),
+            Some(Value::Null) => json!({ "status": 500 }),
             Some(body) => {
                 let file = format!("{number}.json");
                 folder = folder.with(&file, body.to_string());
@@ -522,6 +523,7 @@ async fn market_bars_writes_the_bars_a_pair_has_and_warns_of_one_the_source_no_l
         (page("ethusd", 3_600, 50, hour(15)), None),
         (page("btcusd", 60, 1_000, minute), bars(&[minute])),
         (page("btcusd", 3_600, 1_000, hour(15)), bars(&hours)),
+        (page("btcusd", 3_600, 1_000, hour(15 - 1_000)), bars(&[])),
         // 40 Bogotá days, the last with 11 hours so far; then the 40 before, which are empty.
         (page("btcusd", 3_600, 39 * 24 + 11, hour(15)), bars(&hours)),
         (
@@ -543,9 +545,10 @@ async fn market_bars_writes_the_bars_a_pair_has_and_warns_of_one_the_source_no_l
     let (ran, lines) = support::logged(job.run(CancellationToken::new())).await;
 
     ran.unwrap();
+    // The pools warn of a statement slower than 250 ms, as any is on a busy machine.
     let warned: Vec<_> = lines
         .iter()
-        .filter(|line| line["level"] == "WARN")
+        .filter(|line| line["level"] == "WARN" && line["target"] != "sqlx::query")
         .map(|line| {
             let field = |name: &str| line["fields"][name].as_str().unwrap_or_default().to_owned();
             (field("symbol"), field("code"))
@@ -566,6 +569,88 @@ async fn market_bars_writes_the_bars_a_pair_has_and_warns_of_one_the_source_no_l
                  trim_scale(volume) FROM barras.market_bars \
                  WHERE interval = '1d' AND starts_at = '2026-12-21 05:00:00+00'";
     assert_eq!(container.psql(today), "2|4|1|3|16.5");
+}
+
+/// The job on the database and a recording, its run at `NOW`.
+async fn keep_bars(
+    pools: &Pools,
+    name: &str,
+    exchanges: Vec<(String, Option<Value>)>,
+) -> Result<(), JobError> {
+    let api = api(name, exchanges).await;
+    let job = KeepMarketBars::new(
+        Arc::new(MarketsInstrumentRepository::new(pools)),
+        Arc::new(bitstamp(
+            &api.url(),
+            &format!("ws://127.0.0.1:{}", closed_port()),
+        )),
+        Arc::new(MarketsBarRepository::new(pools)),
+        Arc::new(FixedClock::new(NOW)),
+    );
+    job.run(CancellationToken::new()).await
+}
+
+#[tokio::test]
+async fn a_first_fill_the_source_cuts_keeps_the_newest_bars_and_the_next_run_goes_on_from_there() {
+    let (container, pools) = database().await;
+    container.psql(
+        "UPDATE barras.instruments SET delisted_at = listed_at + interval '1 day' \
+         WHERE symbol = 'ETH-USD'",
+    );
+    let now = datetime!(2026-12-21 15:00 UTC);
+    let minute = datetime!(2026-12-21 15:06 UTC);
+    let today = datetime!(2026-12-21 05:00 UTC);
+    let ago = |hours: i64| now - time::Duration::hours(hours);
+    // Listed 45 days ago, at Bogotá's midnight: 1,091 hours with the one under way.
+    let of_the_page = |end: OffsetDateTime, limit: i64| {
+        let first = (end - time::Duration::hours(limit - 1)).max(ago(1_090));
+        let hours =
+            (0..=(end - first).whole_hours()).map(|hour| first + time::Duration::hours(hour));
+        bars(&hours.collect::<Vec<_>>())
+    };
+    let hours = |end: OffsetDateTime, limit: u32| {
+        let body = of_the_page(end, limit.into());
+        (page("btcusd", 3_600, limit, end), body)
+    };
+    // The template asks three times for a page the source fails.
+    let failing = |end, limit| vec![(page("btcusd", 3_600, limit, end), Some(Value::Null)); 3];
+    let day = |days: i64| today - time::Duration::days(days) - time::Duration::HOUR;
+
+    let mut first = vec![
+        hours(now, 50),
+        (page("btcusd", 60, 1_000, minute), bars(&[minute])),
+        hours(now, 39 * 24 + 11),
+    ];
+    first.extend(failing(now, 1_000));
+    first.extend(failing(day(39), 960));
+    let cut = keep_bars(&pools, "first_fill_cut", first).await;
+
+    let stored = "SELECT interval, count(*), min(starts_at) AT TIME ZONE 'UTC' \
+                  FROM barras.market_bars GROUP BY interval ORDER BY interval";
+    assert_eq!(cut.unwrap_err().code(), "MARKET_BARS_FAILED");
+    assert_eq!(
+        container.psql(stored),
+        "1d|40|2026-11-12 05:00:00\n1h|3|2026-12-21 13:00:00\n1m|1|2026-12-21 15:06:00"
+    );
+
+    let before = (minute - time::Duration::MINUTE, bars(&[]));
+    let second = vec![
+        hours(now, 50),
+        (page("btcusd", 60, 999, before.0), before.1),
+        hours(ago(3), 1_000),
+        hours(ago(1_003), 1_000),
+        (page("btcusd", 3_600, 1_000, ago(2_003)), bars(&[])),
+        hours(day(39), 960),
+        (page("btcusd", 3_600, 960, day(79)), bars(&[])),
+    ];
+    keep_bars(&pools, "first_fill_gone_on_with", second)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        container.psql(stored),
+        "1d|46|2026-11-06 05:00:00\n1h|1091|2026-11-06 05:00:00\n1m|1|2026-12-21 15:06:00"
+    );
 }
 
 #[tokio::test]

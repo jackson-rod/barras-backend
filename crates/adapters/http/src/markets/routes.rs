@@ -1,21 +1,22 @@
 //! The routes of markets: the catalog of instruments, its list and each instrument (BAR-33 plan
 //! R5, R6, R11, S5, S9); and Mercados, the same with their prices (BAR-32 spec §3.8),
-//! the person's favourites (§3.12), and the trends (§3.11).
+//! the person's favourites (§3.12), and the trends (§3.11), with an instrument's history of them (BAR-56
+//! plan R7).
 
 use std::sync::Arc;
 
 use axum::extract::State;
-use barras_kernel::{InstrumentId, PageLimit, Permission};
+use barras_kernel::{Feature, InstrumentId, PageLimit, Permission};
 use barras_markets::application::{
-    GetBars, GetBarsInput, GetInstrument, GetMarket, ListFavorites, ListInstruments, ListMarkets,
-    ListPopular, ListTrends, StarInstrument, UnstarInstrument,
+    GetBars, GetBarsInput, GetInstrument, GetMarket, GetTrendHistory, ListFavorites,
+    ListInstruments, ListMarkets, ListPopular, ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::errors::MarketsError as E;
 use utoipa_axum::routes;
 
 use super::dto::{
     BarsQuery, Favorites, Instrument, InstrumentPage, Instruments, MarketBars, MarketPage, Markets,
-    PopularMarkets, Trends,
+    PopularMarkets, TrendHistory, TrendHistoryQuery, Trends,
 };
 use crate::auth::SignedIn as Bearer;
 use crate::envelope::{ApiResult, ApiSuccess, ErrorEnvelope, NoData, SuccessEnvelope};
@@ -30,6 +31,7 @@ pub struct MarketsUseCases {
     pub list_markets: ListMarkets,
     pub list_popular: ListPopular,
     pub list_trends: ListTrends,
+    pub get_trend_history: GetTrendHistory,
     pub get_market: GetMarket,
     pub get_bars: GetBars,
     pub list_favorites: ListFavorites,
@@ -73,6 +75,15 @@ pub fn markets_routes(use_cases: MarketsUseCases) -> ApiRouter {
                 ApiError::VALIDATION_FAILED,
                 E::INSTRUMENT_NOT_FOUND,
                 E::PLAN_REQUIRED,
+                E::UNAVAILABLE,
+            ],
+        )
+        .route(
+            routes!(get_trend_history),
+            Access::to_with_feature(Permission::MarketsRead, Feature::FullHistory),
+            &[
+                ApiError::VALIDATION_FAILED,
+                E::INSTRUMENT_NOT_FOUND,
                 E::UNAVAILABLE,
             ],
         )
@@ -267,8 +278,9 @@ async fn get_market(
 /// An instrument's chart.
 ///
 /// Every bar that starts within the range, back from now, the oldest first, in one answer. A
-/// delisted instrument keeps its chart. Every plan sees `day` and `week`; `month` and `year` need
-/// the feature `FULL_HISTORY`.
+/// delisted instrument keeps its chart. Every plan sees `day`, `week` and `month`; `year`, `all` and
+/// `before` need the feature `FULL_HISTORY`. `interval` says how long each bar lasts: that of `all`
+/// goes from days to weeks once the instrument has more than 1,000 days.
 #[utoipa::path(
     get,
     path = "/markets/{instrumentId}/bars",
@@ -276,15 +288,20 @@ async fn get_market(
     params(
         ("instrumentId" = String, Path, format = "uuid", description = "The instrument's id"),
         ("range" = String, Query, description = "`day`, the last 24 hours by minutes; `week`, 7 days by hours; `month`, 30 \
-                       days by hours; or `year`, 366 days by days of Bogotá"),
+                       days by hours; `year`, 366 days by days of Bogotá; or `all`, every day there is, by days of \
+                       Bogotá up to 1,000 and by weeks from Monday past them"),
+        ("before" = Option<String>, Query, format = "date", description = "A day of Bogotá, with `month` alone: the hours of \
+                       the 30 days that end where it starts, in place of the last 30. Up to tomorrow, and at most 2 \
+                       years back, as far as the hours are kept"),
     ),
     responses(
         (status = 200, description = "The chart", body = SuccessEnvelope<MarketBars>),
         (status = 403, description = "`PERMISSION_DENIED`: the token's role does not grant the permission this needs; or \
-                       `PLAN_REQUIRED`: the token's plan does not include `month` nor `year`, whether or not the \
-                       instrument exists", body = ErrorEnvelope),
+                       `PLAN_REQUIRED`: the token's plan does not include `year`, `all` nor `before`, whether or not \
+                       the instrument exists", body = ErrorEnvelope),
         (status = 404, description = "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id", body = ErrorEnvelope),
-        (status = 422, description = "`VALIDATION_FAILED`: `range` is missing, or is none of the four", body = ErrorEnvelope),
+        (status = 422, description = "`VALIDATION_FAILED`: `range` is missing, or is none of the five; or `before` is no date as \
+                       `2026-12-25`, comes with another range than `month`, or is after tomorrow or over 2 years back", body = ErrorEnvelope),
         (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
     ),
 )]
@@ -296,11 +313,49 @@ async fn get_bars(
 ) -> ApiResult<MarketBars> {
     let input = GetBarsInput {
         instrument: InstrumentId::from_uuid(id),
-        range: query.into_range()?,
+        chart: query.into_chart()?,
         entitlements: principal.entitlements,
     };
-    let series = use_cases.get_bars.execute(input).await?;
-    Ok(ApiSuccess::ok("Bars read", series.into()))
+    match use_cases.get_bars.execute(input).await {
+        Ok(series) => Ok(ApiSuccess::ok("Bars read", series.into())),
+        Err(E::ChartDateNotValid) => Err(BarsQuery::before_not_valid()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// An instrument's history in the trends.
+///
+/// Where it was in the ranking, the oldest first, in one answer: a point an hour for `week` and
+/// `month`, and one a day of Bogotá for `year`, which is the day's best place. An hour or a day in
+/// which it was not ranked has no point. A delisted instrument keeps its history. It is informative
+/// only: `disclaimer` says so on every answer.
+#[utoipa::path(
+    get,
+    path = "/markets/{instrumentId}/trend-history",
+    tag = "markets",
+    params(
+        ("instrumentId" = String, Path, format = "uuid", description = "The instrument's id"),
+        ("range" = String, Query, description = "`week`, the last 7 days by hours; `month`, 30 days by hours; or `year`, \
+                       366 days by days of Bogotá"),
+    ),
+    responses(
+        (status = 200, description = "The history", body = SuccessEnvelope<TrendHistory>),
+        (status = 404, description = "`INSTRUMENT_NOT_FOUND`: no instrument, listed or delisted, has that id", body = ErrorEnvelope),
+        (status = 422, description = "`VALIDATION_FAILED`: `range` is missing, or is none of the three", body = ErrorEnvelope),
+        (status = 503, description = "`MARKETS_UNAVAILABLE`: try again later", body = ErrorEnvelope),
+    ),
+)]
+async fn get_trend_history(
+    State(use_cases): UseCases,
+    _: Bearer,
+    PathIds([id]): PathIds<1>,
+    ValidatedQuery(query): ValidatedQuery<TrendHistoryQuery>,
+) -> ApiResult<TrendHistory> {
+    let history = use_cases
+        .get_trend_history
+        .execute(InstrumentId::from_uuid(id), query.into_range()?)
+        .await?;
+    Ok(ApiSuccess::ok("Trend history read", history.into()))
 }
 
 /// The person's favourites.

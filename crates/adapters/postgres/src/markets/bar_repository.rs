@@ -2,14 +2,16 @@
 //! upsert of arrays, keyed by instrument, interval and start. One upsert takes each key once, as
 //! the port says: one given twice makes Postgres refuse the statement, which answers as an outage.
 //! The reads of `barras-ingest` are on the primary, since a run reads what the one before it wrote;
-//! a chart's, `series`, is on the read pool.
+//! a chart's, `series` and `whole_series`, are on the read pool.
+
+use std::ops::Range;
 
 use async_trait::async_trait;
 use barras_kernel::{Currency, InstrumentId};
 use barras_markets::domain::bar::{
-    Bar, BarError, BarFigures, BarSeries, InstrumentBar, InstrumentClose,
+    Bar, BarError, BarFigures, BarSeries, InstrumentBar, InstrumentClose, SeriesBar, SeriesInterval,
 };
-use barras_markets::domain::bar_coverage::{FILLED, StoredBars};
+use barras_markets::domain::bar_coverage::StoredBars;
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::bogota_days::closing_span_of;
 use barras_markets::domain::errors::MarketsError;
@@ -88,9 +90,8 @@ impl BarStore for MarketsBarRepository {
         let lengths = BarInterval::ALL.map(|interval| interval.duration().whole_seconds());
         let recent = BarInterval::ALL.map(|interval| now - interval.mended_for());
         // Each part steps through the key of one instrument and interval, and stops: at its first
-        // or last row, at the count no decision looks past, or at the start of the recent bars. So
-        // the 43,200 minutes of an instrument are never read whole. The count asks for an order too,
-        // though it needs none: without it the planner reads every row's place before the limit.
+        // or last row, or at the start of the recent bars. So the 43,200 minutes of an instrument are
+        // never read whole.
         //
         // The recent bars are read from the last one before them, since a hole that ends among
         // them may have begun long before; that one bar is where `lag` has no bar to give.
@@ -98,7 +99,6 @@ impl BarStore for MarketsBarRepository {
             CoverageRow,
             r#"SELECT asked.id AS "instrument_id!",
                       span.interval AS "interval!",
-                      counted.bars AS "bars!",
                       oldest.starts_at AS "oldest!",
                       COALESCE(hole.starts_after, newest.starts_at) AS "newest!"
                FROM UNNEST($1::uuid[]) AS asked (id)
@@ -118,16 +118,6 @@ impl BarStore for MarketsBarRepository {
                    ORDER BY bar.starts_at DESC
                    LIMIT 1
                ) AS newest
-               CROSS JOIN LATERAL (
-                   SELECT count(*) AS bars
-                   FROM (
-                       SELECT
-                       FROM barras.market_bars AS bar
-                       WHERE bar.instrument_id = asked.id AND bar.interval = span.interval
-                       ORDER BY bar.starts_at
-                       LIMIT $5
-                   ) AS some_bars
-               ) AS counted
                LEFT JOIN LATERAL (
                    SELECT recent.starts_after
                    FROM (
@@ -154,7 +144,6 @@ impl BarStore for MarketsBarRepository {
             &codes,
             &lengths,
             &recent,
-            i64::from(FILLED),
         )
         .fetch_all(&self.primary)
         .await
@@ -166,30 +155,80 @@ impl BarStore for MarketsBarRepository {
         &self,
         instrument: InstrumentId,
         interval: BarInterval,
-        after: OffsetDateTime,
+        starts: Range<OffsetDateTime>,
     ) -> Result<Option<BarSeries>, MarketsError> {
         // An instrument with no bar in the range is one row, whose bar is null: no row at all is an
         // id no instrument has.
         let rows = sqlx::query_as!(
             SeriesRow,
-            r#"SELECT instrument.id, instrument.currency,
+            r#"SELECT instrument.currency, false AS "weekly!",
                       bar.starts_at AS "starts_at?", bar.open AS "open?", bar.high AS "high?",
                       bar.low AS "low?", bar.close AS "close?", bar.volume AS "volume?"
                FROM barras.instruments AS instrument
                LEFT JOIN barras.market_bars AS bar
                     ON bar.instrument_id = instrument.id
                    AND bar.interval = $2
-                   AND bar.starts_at > $3
+                   AND bar.starts_at >= $3
+                   AND bar.starts_at < $4
                WHERE instrument.id = $1
                ORDER BY bar.starts_at"#,
             instrument.as_uuid(),
             interval.code(),
-            after,
+            starts.start,
+            starts.end,
         )
         .fetch_all(&self.read)
         .await
         .map_err(database)?;
         series(rows, interval)
+    }
+
+    async fn whole_series(
+        &self,
+        instrument: InstrumentId,
+        daily_from: OffsetDateTime,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        // The oldest day decides whether a bar is a day or a week, and either groups the same rows,
+        // one a day over some 15 years, found through the bars' key. The zone goes by its name: in
+        // Postgres `-05` is five hours to the east.
+        let rows = sqlx::query_as!(
+            SeriesRow,
+            r#"SELECT instrument.currency,
+                      COALESCE(oldest.starts_at < $3, false) AS "weekly!",
+                      bar.starts_at AS "starts_at?", bar.open AS "open?", bar.high AS "high?",
+                      bar.low AS "low?", bar.close AS "close?", bar.volume AS "volume?"
+               FROM barras.instruments AS instrument
+               LEFT JOIN LATERAL (
+                   SELECT day.starts_at
+                   FROM barras.market_bars AS day
+                   WHERE day.instrument_id = instrument.id AND day.interval = $2
+                   ORDER BY day.starts_at
+                   LIMIT 1
+               ) AS oldest ON true
+               LEFT JOIN LATERAL (
+                   SELECT CASE WHEN oldest.starts_at < $3
+                               THEN date_trunc('week', day.starts_at, 'America/Bogota')
+                               ELSE day.starts_at
+                          END AS starts_at,
+                          (array_agg(day.open ORDER BY day.starts_at))[1] AS open,
+                          max(day.high) AS high,
+                          min(day.low) AS low,
+                          (array_agg(day.close ORDER BY day.starts_at DESC))[1] AS close,
+                          sum(day.volume) AS volume
+                   FROM barras.market_bars AS day
+                   WHERE day.instrument_id = instrument.id AND day.interval = $2
+                   GROUP BY 1
+               ) AS bar ON true
+               WHERE instrument.id = $1
+               ORDER BY bar.starts_at"#,
+            instrument.as_uuid(),
+            BarInterval::Day.code(),
+            daily_from,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        series(rows, BarInterval::Day)
     }
 
     async fn closes(
@@ -278,7 +317,6 @@ fn unreadable() -> StoreError {
 struct CoverageRow {
     instrument_id: Uuid,
     interval: String,
-    bars: i64,
     oldest: OffsetDateTime,
     newest: OffsetDateTime,
 }
@@ -291,7 +329,6 @@ impl TryFrom<CoverageRow> for StoredCoverage {
             instrument: InstrumentId::from_uuid(row.instrument_id),
             interval: BarInterval::parse(&row.interval).map_err(|_| unreadable())?,
             stored: StoredBars {
-                count: u32::try_from(row.bars).map_err(|_| unreadable())?,
                 oldest: row.oldest,
                 newest: row.newest,
             },
@@ -299,12 +336,12 @@ impl TryFrom<CoverageRow> for StoredCoverage {
     }
 }
 
-/// What `series` reads: the instrument, and a bar of it, whose columns are null together when it
-/// has none.
+/// What a chart reads: the instrument's currency, whether its bars are weeks, and one of them, whose
+/// columns are null together when it has none.
 #[derive(Debug, Clone)]
 struct SeriesRow {
-    id: Uuid,
     currency: String,
+    weekly: bool,
     starts_at: Option<OffsetDateTime>,
     open: Option<Decimal>,
     high: Option<Decimal>,
@@ -314,33 +351,32 @@ struct SeriesRow {
 }
 
 impl SeriesRow {
-    fn bar(self, interval: BarInterval) -> Option<BarRow> {
-        Some(BarRow {
-            instrument_id: self.id,
-            interval: interval.code().to_owned(),
-            starts_at: self.starts_at?,
-            open: self.open?,
-            high: self.high?,
-            low: self.low?,
-            close: self.close?,
-            volume: self.volume?,
-        })
+    fn bar(self) -> Option<Result<SeriesBar, BarError>> {
+        let starts_at = self.starts_at?;
+        let prices = [self.open?, self.high?, self.low?, self.close?];
+        let figures = figures(prices, self.volume?);
+        Some(figures.and_then(|figures| SeriesBar::new(starts_at, figures)))
     }
 }
 
-/// The series the rows make; none when there is no row.
-fn series(rows: Vec<SeriesRow>, interval: BarInterval) -> Result<Option<BarSeries>, MarketsError> {
+/// The series the rows make, of the interval kept or of weeks; none when there is no row.
+fn series(rows: Vec<SeriesRow>, kept: BarInterval) -> Result<Option<BarSeries>, MarketsError> {
     let Some(first) = rows.first() else {
         return Ok(None);
     };
     let currency = Currency::new(&first.currency).map_err(|_| StoreError::Unreadable {
         table: "instruments",
     })?;
+    let interval = if first.weekly {
+        SeriesInterval::Week
+    } else {
+        SeriesInterval::Kept(kept)
+    };
     let bars = rows
         .into_iter()
-        .filter_map(|row| row.bar(interval))
-        .map(|row| InstrumentBar::try_from(row).map(|given| given.bar))
-        .collect::<Result<_, _>>()?;
+        .filter_map(SeriesRow::bar)
+        .collect::<Result<_, _>>()
+        .map_err(|_| unreadable())?;
     Ok(Some(BarSeries {
         currency,
         interval,
@@ -408,7 +444,9 @@ impl TryFrom<BarRow> for InstrumentBar {
 
     fn try_from(row: BarRow) -> Result<Self, Self::Error> {
         let interval = BarInterval::parse(&row.interval).map_err(|_| unreadable())?;
-        let bar = figures(&row).and_then(|figures| Bar::new(interval, row.starts_at, figures));
+        let prices = [row.open, row.high, row.low, row.close];
+        let bar = figures(prices, row.volume)
+            .and_then(|figures| Bar::new(interval, row.starts_at, figures));
         Ok(Self {
             instrument: InstrumentId::from_uuid(row.instrument_id),
             bar: bar.map_err(|_| unreadable())?,
@@ -416,13 +454,16 @@ impl TryFrom<BarRow> for InstrumentBar {
     }
 }
 
-fn figures(row: &BarRow) -> Result<BarFigures, BarError> {
+fn figures(
+    [open, high, low, close]: [Decimal; 4],
+    volume: Decimal,
+) -> Result<BarFigures, BarError> {
     Ok(BarFigures {
-        open: MarketPrice::new(row.open)?,
-        high: MarketPrice::new(row.high)?,
-        low: MarketPrice::new(row.low)?,
-        close: MarketPrice::new(row.close)?,
-        volume: MarketNumber::new(row.volume)?,
+        open: MarketPrice::new(open)?,
+        high: MarketPrice::new(high)?,
+        low: MarketPrice::new(low)?,
+        close: MarketPrice::new(close)?,
+        volume: MarketNumber::new(volume)?,
     })
 }
 
@@ -482,8 +523,8 @@ mod tests {
     #[test]
     fn a_series_keeps_its_bars_and_a_value_its_type_refuses_is_unreadable() {
         let stored = SeriesRow {
-            id: Uuid::nil(),
             currency: "USD".to_owned(),
+            weekly: false,
             starts_at: Some(OffsetDateTime::UNIX_EPOCH),
             open: Some(Decimal::from(2)),
             high: Some(Decimal::from(4)),
@@ -495,7 +536,17 @@ mod tests {
             .unwrap()
             .unwrap();
         let its_bar = InstrumentBar::try_from(row("1h")).unwrap().bar;
-        assert_eq!((held.currency, held.bars), (Currency::USD, vec![its_bar]));
+        assert_eq!(
+            (held.currency, held.bars),
+            (Currency::USD, vec![its_bar.into()])
+        );
+        assert_eq!(held.interval, SeriesInterval::Kept(BarInterval::Hour));
+        let of_weeks = SeriesRow {
+            weekly: true,
+            ..stored.clone()
+        };
+        let weeks = series(vec![of_weeks], BarInterval::Day).unwrap().unwrap();
+        assert_eq!(weeks.interval, SeriesInterval::Week);
 
         let broken: [fn(&mut SeriesRow); 2] = [
             |row| row.currency = "dollar".to_owned(),
@@ -510,28 +561,21 @@ mod tests {
     }
 
     #[test]
-    fn a_coverage_of_an_unknown_interval_or_a_negative_count_is_unreadable() {
+    fn a_coverage_keeps_its_two_ends_and_one_of_an_unknown_interval_is_unreadable() {
         let row = CoverageRow {
             instrument_id: Uuid::nil(),
             interval: "1m".to_owned(),
-            bars: 7,
             oldest: OffsetDateTime::UNIX_EPOCH,
-            newest: OffsetDateTime::UNIX_EPOCH,
+            newest: OffsetDateTime::UNIX_EPOCH + time::Duration::HOUR,
         };
-        assert_eq!(
-            StoredCoverage::try_from(row.clone()).unwrap().stored.count,
-            7
-        );
+        let ends = StoredBars {
+            oldest: row.oldest,
+            newest: row.newest,
+        };
+        let read = StoredCoverage::try_from(row.clone()).unwrap();
+        assert_eq!((read.interval, read.stored), (BarInterval::Minute, ends));
         let interval = "5m".to_owned();
-        for row in [
-            CoverageRow {
-                interval,
-                ..row.clone()
-            },
-            CoverageRow { bars: -1, ..row },
-        ] {
-            let error = StoredCoverage::try_from(row).unwrap_err();
-            assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
-        }
+        let error = StoredCoverage::try_from(CoverageRow { interval, ..row }).unwrap_err();
+        assert_eq!(error.code(), "MARKETS_UNAVAILABLE");
     }
 }

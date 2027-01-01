@@ -18,8 +18,8 @@ use barras_adapter_postgres::{
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, GetPrices, ListFavorites, ListInstruments, ListMarkets,
-    ListPopular, ListTrends, StarInstrument, UnstarInstrument,
+    GetBars, GetInstrument, GetMarket, GetPrices, GetTrendHistory, ListFavorites, ListInstruments,
+    ListMarkets, ListPopular, ListTrends, StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::alias::InstrumentAlias;
 use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
@@ -32,6 +32,7 @@ use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
 use barras_markets::domain::trend::{
     TrendActivity, TrendListing, TrendRanking, TrendingInstrument,
 };
+use barras_markets::domain::trend_history::TrendPoint;
 use barras_markets::ports::{
     BarStore, FavoriteStore, InstrumentStore, LatestHeadlines, MarketStore, QuoteStore,
     StoredCoverage, TrendStore,
@@ -106,6 +107,10 @@ impl MarketsPorts {
             list_trends: ListTrends {
                 trends: Arc::clone(&self.trends),
                 attributions: attributions(),
+                clock: Arc::clone(&self.clock),
+            },
+            get_trend_history: GetTrendHistory {
+                trends: Arc::clone(&self.trends),
                 clock: Arc::clone(&self.clock),
             },
             get_market: GetMarket {
@@ -243,6 +248,15 @@ impl TrendStore for Unwired {
         Err(unavailable())
     }
 
+    async fn history(
+        &self,
+        _instrument: InstrumentId,
+        _interval: BarInterval,
+        _starts: Range<OffsetDateTime>,
+    ) -> Result<Option<Vec<TrendPoint>>, MarketsError> {
+        Err(unavailable())
+    }
+
     async fn prune_history(&self, _before: OffsetDateTime) -> Result<u64, MarketsError> {
         Err(unavailable())
     }
@@ -273,7 +287,15 @@ impl BarStore for Unwired {
         &self,
         _instrument: InstrumentId,
         _interval: BarInterval,
-        _after: OffsetDateTime,
+        _starts: Range<OffsetDateTime>,
+    ) -> Result<Option<BarSeries>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn whole_series(
+        &self,
+        _instrument: InstrumentId,
+        _daily_from: OffsetDateTime,
     ) -> Result<Option<BarSeries>, MarketsError> {
         Err(unavailable())
     }
@@ -350,6 +372,8 @@ mod tests {
     use barras_kernel::Entitlements;
     use barras_markets::application::{GetBarsInput, GetPricesInput, ListInstrumentsInput};
     use barras_markets::domain::bar_range::BarRange;
+    use barras_markets::domain::chart::Chart;
+    use barras_markets::domain::trend_history::TrendRange;
 
     use super::*;
 
@@ -386,7 +410,7 @@ mod tests {
 
         let bars = GetBarsInput {
             instrument: InstrumentId::generate(),
-            range: BarRange::Day,
+            chart: Chart::Back(BarRange::Day),
             entitlements: Entitlements::lite(),
         };
         let bars = use_cases.get_bars.execute(bars).await;
@@ -402,6 +426,12 @@ mod tests {
             Unwired.closes(BarInterval::Minute, now.date()).await,
             Unwired.instruments().await,
         );
+
+        let whole = Unwired.whole_series(InstrumentId::generate(), now).await;
+        let history = use_cases.get_trend_history;
+        let history = history
+            .execute(InstrumentId::generate(), TrendRange::Week)
+            .await;
 
         let trends = use_cases.list_trends.execute(Entitlements::lite()).await;
         let ranking = TrendRanking {
@@ -428,6 +458,8 @@ mod tests {
         assert_eq!(quoted.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(prices.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(bars.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(whole.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(history.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(saved.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(pruned.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(coverage.unwrap_err().code(), MarketsError::UNAVAILABLE);

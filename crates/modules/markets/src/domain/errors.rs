@@ -23,6 +23,10 @@ pub enum MarketsError {
     /// The person's plan does not include the range of bars asked for.
     #[error("the user's plan does not include this range")]
     PlanRequired,
+    /// The day a month of the chart ends at is after tomorrow, or further back than the hours are
+    /// kept. The HTTP adapter names the field.
+    #[error("the day the chart ends at is out of the days it may")]
+    ChartDateNotValid,
     /// Postgres or Valkey did not answer, or answered what cannot be read.
     #[error("the markets store is unavailable")]
     Unavailable(#[source] Cause),
@@ -37,6 +41,9 @@ impl MarketsError {
     pub const FAVORITE_LIMIT_REACHED: &'static str = "FAVORITE_LIMIT_REACHED";
     /// The kernel's, so that the app's paywall answers it as the bearer guard's.
     pub const PLAN_REQUIRED: &'static str = AccessError::PLAN_REQUIRED;
+    /// The code of a request that breaks a rule, since this is a rule of its query that needs the
+    /// clock.
+    pub const CHART_DATE_NOT_VALID: &'static str = "VALIDATION_FAILED";
     pub const UNAVAILABLE: &'static str = "MARKETS_UNAVAILABLE";
     pub const SOURCE_FAILED: &'static str = "MARKET_SOURCE_FAILED";
 }
@@ -47,6 +54,7 @@ impl AppError for MarketsError {
             Self::InstrumentNotFound => Self::INSTRUMENT_NOT_FOUND,
             Self::FavoriteLimitReached => Self::FAVORITE_LIMIT_REACHED,
             Self::PlanRequired => Self::PLAN_REQUIRED,
+            Self::ChartDateNotValid => Self::CHART_DATE_NOT_VALID,
             Self::Unavailable(_) => Self::UNAVAILABLE,
             Self::SourceFailed(_) => Self::SOURCE_FAILED,
         }
@@ -57,6 +65,7 @@ impl AppError for MarketsError {
             Self::InstrumentNotFound => ErrorKind::NotFound,
             Self::FavoriteLimitReached => ErrorKind::Conflict,
             Self::PlanRequired => ErrorKind::Forbidden,
+            Self::ChartDateNotValid => ErrorKind::Validation,
             Self::Unavailable(_) | Self::SourceFailed(_) => ErrorKind::Unavailable,
         }
     }
@@ -66,7 +75,7 @@ impl AppError for MarketsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 5] {
+    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 6] {
         [
             (
                 MarketsError::InstrumentNotFound,
@@ -82,6 +91,11 @@ mod tests {
                 MarketsError::PlanRequired,
                 "PLAN_REQUIRED",
                 ErrorKind::Forbidden,
+            ),
+            (
+                MarketsError::ChartDateNotValid,
+                "VALIDATION_FAILED",
+                ErrorKind::Validation,
             ),
             (
                 MarketsError::Unavailable("postgres did not answer".into()),

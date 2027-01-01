@@ -254,9 +254,16 @@ async fn each_route_answers_markets_unavailable_on_the_offline_app() {
         "/markets/popular".to_owned(),
         format!("/markets/{BITCOIN}"),
         format!("/markets/{BITCOIN}/bars?range=day"),
+        format!("/markets/{BITCOIN}/bars?range=month"),
         "/trends".to_owned(),
     ] {
         let response = get(&client, &path).await;
+
+        assert_error(&response, 503, "MARKETS_UNAVAILABLE");
+    }
+    for path in ["bars?range=all", "trend-history?range=year"] {
+        let path = format!("/markets/{BITCOIN}/{path}");
+        let response = get_as(&client, PRO_TOKEN, &path).await;
 
         assert_error(&response, 503, "MARKETS_UNAVAILABLE");
     }
@@ -343,7 +350,15 @@ async fn mercados_refuses_a_query_that_breaks_its_rules_and_a_request_without_a_
     );
     let page = format!("/markets/{BITCOIN}");
     let bars = format!("{page}/bars?range=day");
-    for path in ["/markets", "/markets/popular", "/trends", &page, &bars] {
+    let history = format!("{page}/trend-history?range=week");
+    for path in [
+        "/markets",
+        "/markets/popular",
+        "/trends",
+        &page,
+        &bars,
+        &history,
+    ] {
         let request = TestRequest::new("GET", &format!("/api/v1{path}"));
 
         assert_error(&client.send(request).await, 401, "UNAUTHENTICATED");
@@ -356,7 +371,7 @@ async fn mercados_refuses_a_query_that_breaks_its_rules_and_a_request_without_a_
 }
 
 #[tokio::test]
-async fn a_chart_is_read_by_range_with_the_month_and_the_year_for_pro_alone() {
+async fn a_chart_is_read_by_range_with_the_year_and_everything_for_pro_alone() {
     let catalog = Catalog::start().await;
     price_bitcoin(&catalog.postgres);
     let bars = |range: &str| format!("/markets/{BITCOIN}/bars{range}");
@@ -379,11 +394,92 @@ async fn a_chart_is_read_by_range_with_the_month_and_the_year_for_pro_alone() {
     assert_error(&unranged, 422, "VALIDATION_FAILED");
     assert_error(&not_found, 404, "INSTRUMENT_NOT_FOUND");
     assert_error(&refused_first, 403, "PLAN_REQUIRED");
-    for (range, interval) in [("?range=month", "1h"), ("?range=year", "1d")] {
+    let month = data(&get(client, &bars("?range=month")).await);
+    assert_eq!(month, week);
+    for (range, interval) in [("?range=year", "1d"), ("?range=all", "1d")] {
         assert_error(&get(client, &bars(range)).await, 403, "PLAN_REQUIRED");
         let seen = data(&get_as(client, PRO_TOKEN, &bars(range)).await);
         assert_eq!(seen["interval"], interval);
     }
+}
+
+#[tokio::test]
+async fn pro_reads_the_hours_of_2_years_ago_and_everything_by_days_until_the_1001st() {
+    let catalog = Catalog::start().await;
+    let client = &catalog.client;
+    // The days of Bogotá, read back from the database's own clock, as the app reads the system's.
+    let day = |ago: u32| {
+        catalog.postgres.psql(&format!(
+            "SELECT ((now() AT TIME ZONE 'America/Bogota')::date - {ago})::text"
+        ))
+    };
+    let store = |interval: &str, step: &str, ago: u32, bars: u32| {
+        catalog.postgres.psql(&format!(
+            "INSERT INTO barras.market_bars \
+             SELECT '{BITCOIN}', '{interval}', \
+                    date_trunc('day', now(), 'America/Bogota') - {ago} * interval '1 day' \
+                    + n * interval '1 {step}', n + 1, n + 1, n + 1, n + 1, 1 \
+             FROM generate_series(0, {bars} - 1) AS n"
+        ));
+    };
+    store("1h", "hour", 730, 3);
+    store("1d", "day", 999, 1_000);
+    let chart = |query: &str| format!("/markets/{BITCOIN}/bars?range={query}");
+
+    // The month that ends 700 days ago begins 730 days ago.
+    let of_2_years_ago = chart(&format!("month&before={}", day(700)));
+    let old = data(&get_as(client, PRO_TOKEN, &of_2_years_ago).await);
+    assert_eq!(field_of(&old["bars"], "close"), ["1", "2", "3"]);
+    assert_eq!(old["interval"], "1h");
+    assert_error(&get(client, &of_2_years_ago).await, 403, "PLAN_REQUIRED");
+    let older = chart(&format!("month&before={}", day(732)));
+    let refused = get_as(client, PRO_TOKEN, &older).await;
+    assert_error(&refused, 422, "VALIDATION_FAILED");
+    assert_eq!(
+        refused.json()["error"]["fields"],
+        json!({ "before": [IS_NOT_VALID] })
+    );
+
+    let daily = data(&get_as(client, PRO_TOKEN, &chart("all")).await);
+    assert_eq!(daily["interval"], "1d");
+    assert_eq!(daily["bars"].as_array().unwrap().len(), 1_000);
+    store("1d", "day", 1_000, 1);
+    let weekly = data(&get_as(client, PRO_TOKEN, &chart("all")).await);
+    assert_eq!(weekly["interval"], "1w");
+    // 1,001 days touch 143 weeks, or 144 when neither end is whole.
+    let weeks = weekly["bars"].as_array().unwrap().len();
+    assert!((143..=144).contains(&weeks), "{weeks}");
+    assert_error(&get(client, &chart("all")).await, 403, "PLAN_REQUIRED");
+}
+
+#[tokio::test]
+async fn an_instruments_trend_history_is_pro_s_by_hours_and_by_days() {
+    let catalog = Catalog::start().await;
+    let client = &catalog.client;
+    catalog.postgres.psql(&format!(
+        "INSERT INTO barras.trend_history (instrument_id, hour, score, rank) \
+         SELECT '{BITCOIN}', date_trunc('day', now(), 'America/Bogota') - interval '2 days' \
+                + n * interval '1 hour', 50 + n, 9 - n \
+         FROM generate_series(0, 5) AS n"
+    ));
+    let history = |range: &str| format!("/markets/{BITCOIN}/trend-history?range={range}");
+
+    for (range, ranks) in [
+        ("week", vec![9, 8, 7, 6, 5, 4]),
+        ("month", vec![9, 8, 7, 6, 5, 4]),
+        ("year", vec![4]),
+    ] {
+        let seen = data(&get_as(client, PRO_TOKEN, &history(range)).await);
+        let points = seen["points"].as_array().unwrap();
+        let of_points: Vec<_> = points.iter().map(|point| point["rank"].clone()).collect();
+        assert_eq!(json!(of_points), json!(ranks), "{range}");
+        assert_eq!(points[points.len() - 1]["score"], 55);
+        assert_eq!(seen["disclaimer"], "INFORMATIONAL_ONLY");
+        assert_error(&get(client, &history(range)).await, 403, "PLAN_REQUIRED");
+    }
+    let unknown = format!("/markets/{}/trend-history?range=week", UserId::generate());
+    let unknown = get_as(client, PRO_TOKEN, &unknown).await;
+    assert_error(&unknown, 404, "INSTRUMENT_NOT_FOUND");
 }
 
 /// Ranks 51 of the listed instruments, Bitcoin first, a minute ago, since a ranking 24 hours old

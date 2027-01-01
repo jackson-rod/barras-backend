@@ -1,7 +1,7 @@
 //! What Mercados reads in Postgres, against a real one in a container of each test's own, on the
 //! catalog the migrations list: a page of instruments with their quotes and the closes of their
 //! last 24 hours, page after page; the most traded cryptos; one instrument, delisted or not; its
-//! bars over a time; the aliases of the catalog; the prices capital values a holding with; the pool of every method; and every
+//! bars over a time, and all of its days, by weeks once they are many; the aliases of the catalog; the prices capital values a holding with; the pool of every method; and every
 //! failure the one code of an outage.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
@@ -13,7 +13,9 @@ use barras_adapter_postgres::{
 };
 use barras_kernel::{AppError, Currency, InstrumentId, PageLimit};
 use barras_markets::domain::alias::InstrumentAlias;
-use barras_markets::domain::bar::{Bar, BarFigures, DayClose, InstrumentBar};
+use barras_markets::domain::bar::{
+    Bar, BarFigures, DayClose, InstrumentBar, SeriesBar, SeriesInterval,
+};
 use barras_markets::domain::bar_interval::BarInterval;
 use barras_markets::domain::instrument::InstrumentFilter;
 use barras_markets::domain::instrument_class::InstrumentClass;
@@ -353,14 +355,14 @@ async fn one_instrument_is_read_listed_or_delisted_and_an_id_of_none_is_none() {
 }
 
 #[tokio::test]
-async fn a_series_holds_the_bars_of_its_interval_after_the_time_oldest_first() {
+async fn a_series_holds_the_bars_of_its_interval_that_start_in_the_span_oldest_first() {
     let stored = Stored::start().await;
     let (bitcoin, stock) = (
         stored.id_of("BTC-USD").await,
         stored.id_of("PFCIBEST").await,
     );
     stored
-        .store(bitcoin, BarInterval::Hour, HOUR, &["5", "6.10", "7"])
+        .store(bitcoin, BarInterval::Hour, HOUR, &["5", "6.10", "7", "4"])
         .await;
     stored
         .store(bitcoin, BarInterval::Minute, HOUR, &["8"])
@@ -368,30 +370,123 @@ async fn a_series_holds_the_bars_of_its_interval_after_the_time_oldest_first() {
     let ether = stored.id_of("ETH-USD").await;
     stored.store(ether, BarInterval::Hour, HOUR, &["9"]).await;
     stored.delist(bitcoin).await;
-    let after = HOUR - Duration::hours(2);
+    let starts = HOUR - Duration::hours(2)..HOUR;
 
-    let series = stored.charts.series(bitcoin, BarInterval::Hour, after);
+    let series = stored
+        .charts
+        .series(bitcoin, BarInterval::Hour, starts.clone());
     let series = series.await.unwrap().unwrap();
     assert_eq!(
         (series.currency, series.interval),
-        (Currency::USD, BarInterval::Hour)
+        (Currency::USD, SeriesInterval::Kept(BarInterval::Hour))
     );
     let expected = [
-        bar(bitcoin, BarInterval::Hour, HOUR - Duration::HOUR, "6.1").bar,
-        bar(bitcoin, BarInterval::Hour, HOUR, "7").bar,
+        bar(bitcoin, BarInterval::Hour, starts.start, "6.1").bar,
+        bar(
+            bitcoin,
+            BarInterval::Hour,
+            starts.start + Duration::HOUR,
+            "7",
+        )
+        .bar,
     ];
-    assert_eq!(series.bars, expected);
+    assert_eq!(series.bars, expected.map(SeriesBar::from));
 
-    let empty = stored.charts.series(stock, BarInterval::Hour, after).await;
+    let empty = stored
+        .charts
+        .series(stock, BarInterval::Hour, starts.clone())
+        .await;
     let empty = empty.unwrap().unwrap();
     assert_eq!((empty.currency, empty.bars), (Currency::COP, vec![]));
 
     let unknown = InstrumentId::generate();
     let none = stored
         .charts
-        .series(unknown, BarInterval::Hour, after)
+        .series(unknown, BarInterval::Hour, starts)
         .await;
     assert_eq!(none.unwrap(), None);
+}
+
+/// A day with its open, high, low, close and volume.
+fn day(instrument: InstrumentId, starts_at: OffsetDateTime, figures: [&str; 5]) -> InstrumentBar {
+    let [open, high, low, close] = [0, 1, 2, 3].map(|at| MarketPrice::parse(figures[at]).unwrap());
+    let figures = BarFigures {
+        open,
+        high,
+        low,
+        close,
+        volume: number(figures[4]),
+    };
+    InstrumentBar {
+        instrument,
+        bar: Bar::new(BarInterval::Day, starts_at, figures).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn every_day_is_a_bar_until_the_oldest_is_too_old_and_then_a_bogota_week_is() {
+    let stored = Stored::start().await;
+    let [bitcoin, ether] = [stored.id_of("BTC-USD").await, stored.id_of("ETH-USD").await];
+    // A Sunday, the Monday after it, its Wednesday, and the Monday of the week after the next: a
+    // day of Bogotá starts at 05:00 UTC, so the Sunday's last hours are a Monday in UTC.
+    let sunday = datetime!(2026-12-06 05:00 UTC);
+    let days = [
+        day(bitcoin, sunday, ["9", "9.5", "8", "8.5", "1"]),
+        day(
+            bitcoin,
+            sunday + Duration::DAY,
+            ["5", "6", "4", "5.5", "1.5"],
+        ),
+        day(
+            bitcoin,
+            sunday + Duration::days(3),
+            ["7", "10", "3", "4", "0.25"],
+        ),
+        day(
+            bitcoin,
+            sunday + Duration::days(15),
+            ["2", "2", "2", "2", "0"],
+        ),
+    ];
+    stored.bars.save(&days).await.unwrap();
+    stored
+        .bars
+        .save(&[
+            day(ether, sunday, ["1", "1", "1", "1", "1"]),
+            bar(bitcoin, BarInterval::Hour, sunday, "77"),
+        ])
+        .await
+        .unwrap();
+    let whole = async |id, from| stored.charts.whole_series(id, from).await.unwrap();
+
+    let daily = whole(bitcoin, sunday).await.unwrap();
+    assert_eq!(
+        (daily.currency, daily.interval),
+        (Currency::USD, SeriesInterval::Kept(BarInterval::Day))
+    );
+    assert_eq!(daily.bars, days.map(|day| SeriesBar::from(day.bar)));
+
+    let weekly = whole(bitcoin, sunday + Duration::SECOND).await.unwrap();
+    assert_eq!(weekly.interval, SeriesInterval::Week);
+    let week = |starts_at, figures| SeriesBar::from(day(bitcoin, starts_at, figures).bar);
+    let expected = [
+        week(sunday - Duration::days(6), ["9", "9.5", "8", "8.5", "1"]),
+        week(sunday + Duration::DAY, ["5", "10", "3", "4", "1.75"]),
+        week(sunday + Duration::days(15), ["2", "2", "2", "2", "0"]),
+    ];
+    assert_eq!(weekly.bars, expected);
+
+    let stock = stored.id_of("PFCIBEST").await;
+    let empty = whole(stock, sunday).await.unwrap();
+    assert_eq!(
+        (empty.currency, empty.interval, empty.bars),
+        (
+            Currency::COP,
+            SeriesInterval::Kept(BarInterval::Day),
+            vec![]
+        )
+    );
+    assert_eq!(whole(InstrumentId::generate(), sunday).await, None);
 }
 
 /// The baseline days of Home on the day of `NOW`.
@@ -569,11 +664,12 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
     let charts = MarketsBarRepository::new(&pools(&url, &out_of_reach()));
     let quotes = MarketsQuoteRepository::new(&pools(&url, &out_of_reach()));
     let catalog = MarketsInstrumentRepository::new(&pools(&url, &out_of_reach()));
-    let (page, popular, one, series, prices, aliases) = tokio::join!(
+    let (page, popular, one, series, whole, prices, aliases) = tokio::join!(
         markets.page(&every, None, limit(50)),
         markets.popular(NOW, 10),
         markets.one(InstrumentId::generate()),
-        charts.series(InstrumentId::generate(), BarInterval::Hour, NOW),
+        charts.series(InstrumentId::generate(), BarInterval::Hour, HOUR..NOW),
+        charts.whole_series(InstrumentId::generate(), NOW),
         quotes.prices(&[], &[], NOW),
         catalog.aliases(),
     );
@@ -583,8 +679,9 @@ async fn a_read_pool_out_of_reach_is_an_outage_for_every_method() {
         popular.unwrap_err().code(),
         one.unwrap_err().code(),
         series.unwrap_err().code(),
+        whole.unwrap_err().code(),
         prices.unwrap_err().code(),
         aliases.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 6]);
+    assert_eq!(codes, ["MARKETS_UNAVAILABLE"; 7]);
 }

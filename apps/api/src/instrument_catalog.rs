@@ -29,6 +29,7 @@ impl InstrumentCatalog for ListedInstruments {
             Err(
                 error @ (MarketsError::FavoriteLimitReached
                 | MarketsError::PlanRequired
+                | MarketsError::ChartDateNotValid
                 | MarketsError::Unavailable(_)
                 | MarketsError::SourceFailed(_)),
             ) => Err(CapitalError::Unavailable(Box::new(error))),

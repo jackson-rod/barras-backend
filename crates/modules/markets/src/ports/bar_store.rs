@@ -1,5 +1,7 @@
 //! `BarStore`: where the bars are kept (BAR-34 plan R6, S1, S3).
 
+use std::ops::Range;
+
 use async_trait::async_trait;
 use barras_kernel::InstrumentId;
 use time::{Date, OffsetDateTime};
@@ -33,13 +35,23 @@ pub trait BarStore: Send + Sync {
         now: OffsetDateTime,
     ) -> Result<Vec<StoredCoverage>, MarketsError>;
 
-    /// The instrument's bars of the interval that start after the time, the oldest first, with its
+    /// The instrument's bars of the interval that start within the span, the oldest first, with its
     /// currency; none when no instrument, listed or delisted, has the id.
     async fn series(
         &self,
         instrument: InstrumentId,
         interval: BarInterval,
-        after: OffsetDateTime,
+        starts: Range<OffsetDateTime>,
+    ) -> Result<Option<BarSeries>, MarketsError>;
+
+    /// Every day of the instrument, the oldest first, as `series` gives them, when the oldest starts
+    /// at `daily_from` or later. Otherwise its weeks of Bogotá, each from its Monday and made of the
+    /// days it has: the open of the first, the close of the last, the highest, the lowest and the
+    /// sum of the volumes. In one read.
+    async fn whole_series(
+        &self,
+        instrument: InstrumentId,
+        daily_from: OffsetDateTime,
     ) -> Result<Option<BarSeries>, MarketsError>;
 
     /// The close of each instrument's last bar of the interval in the 7 days that end with the day of

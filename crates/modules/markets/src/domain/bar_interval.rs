@@ -1,8 +1,13 @@
 //! `BarInterval`: how long a bar lasts (BAR-32 spec §3.6; BAR-34 plan S1).
 
+use std::ops::Range;
+
 use barras_kernel::{bogota_date, bogota_midnight};
 use thiserror::Error;
 use time::{Duration, OffsetDateTime};
+
+/// The first day that is filled, 2011-08-01 at 05:00 UTC, from the epoch.
+const FIRST_DAY: Duration = Duration::seconds(1_312_174_800);
 
 /// A text that is no interval's code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -83,6 +88,33 @@ impl BarInterval {
             .map(|window| self.newest_start(now) - window)
     }
 
+    /// When the oldest bar the first fill brings starts, however old the pair is: the 1,000th
+    /// minute back, the oldest hour that is kept, and the first of August of 2011 in Bogotá, some
+    /// days before the source's first bar (BAR-56 plan R4).
+    pub fn filled_from(self, now: OffsetDateTime) -> OffsetDateTime {
+        let newest = self.newest_start(now);
+        match self {
+            Self::Minute => newest - Duration::MINUTE * 999,
+            Self::Hour => self.oldest_kept(now).unwrap_or(newest),
+            Self::Day => OffsetDateTime::UNIX_EPOCH + FIRST_DAY,
+        }
+    }
+
+    /// The starts of the bars of the last `window`, the one under way included: never one more than
+    /// the window has intervals.
+    pub fn starts_within(self, window: Duration, now: OffsetDateTime) -> Range<OffsetDateTime> {
+        self.first_start_after(now - window)..self.first_start_after(now)
+    }
+
+    fn first_start_after(self, at: OffsetDateTime) -> OffsetDateTime {
+        let started = match self {
+            Self::Minute => at.truncate_to_minute(),
+            Self::Hour => at.truncate_to_hour(),
+            Self::Day => bogota_midnight(bogota_date(at)),
+        };
+        started + self.duration()
+    }
+
     /// When the newest bar that is stored at an instant starts. A minute is stored once closed;
     /// the hour and the day under way hold what they have so far.
     pub fn newest_start(self, now: OffsetDateTime) -> OffsetDateTime {
@@ -150,6 +182,37 @@ mod tests {
                 None,
             ]
         );
+    }
+
+    #[test]
+    fn the_first_fill_goes_back_1000_minutes_the_hours_that_are_kept_and_the_days_since_2011() {
+        let now = datetime!(2026-12-21 15:07:42.5 UTC);
+        assert_eq!(
+            BarInterval::ALL.map(|interval| interval.filled_from(now)),
+            [
+                datetime!(2026-12-20 22:27 UTC),
+                datetime!(2024-12-21 15:00 UTC),
+                datetime!(2011-08-01 05:00 UTC),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_window_holds_as_many_bars_as_it_has_intervals_with_the_one_under_way() {
+        // On a bar's start and within a bar: neither holds a bar more.
+        for now in [
+            datetime!(2026-12-22 05:00 UTC),
+            datetime!(2026-12-22 15:07:30 UTC),
+        ] {
+            for interval in BarInterval::ALL {
+                let starts = interval.starts_within(Duration::days(7), now);
+                let under_way = starts.end - interval.duration();
+                assert!(under_way <= now && now < starts.end, "{interval:?}");
+                assert_eq!(starts.end - starts.start, Duration::days(7));
+            }
+        }
+        let days = BarInterval::Day.starts_within(Duration::DAY, datetime!(2026-12-22 04:59 UTC));
+        assert_eq!(days.start, datetime!(2026-12-21 05:00 UTC));
     }
 
     #[test]

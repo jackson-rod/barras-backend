@@ -1,5 +1,6 @@
 //! `TrendStore` on `barras.trends` and `barras.trend_history`. A run reads what it ranks and writes
-//! the ranking on the primary; the list is one statement on the read pool.
+//! the ranking on the primary; the list and an instrument's history are one statement each on the
+//! read pool.
 
 use std::ops::Range;
 
@@ -14,6 +15,7 @@ use barras_markets::domain::symbol::Symbol;
 use barras_markets::domain::trend::{
     TOP, Trend, TrendActivity, TrendListing, TrendRanking, TrendReason,
 };
+use barras_markets::domain::trend_history::TrendPoint;
 use barras_markets::ports::TrendStore;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
@@ -179,12 +181,82 @@ impl TrendStore for MarketsTrendRepository {
         listings.collect()
     }
 
+    async fn history(
+        &self,
+        instrument: InstrumentId,
+        interval: BarInterval,
+        starts: Range<OffsetDateTime>,
+    ) -> Result<Option<Vec<TrendPoint>>, MarketsError> {
+        let unit = match interval {
+            BarInterval::Minute => "minute",
+            BarInterval::Hour => "hour",
+            BarInterval::Day => "day",
+        };
+        // An instrument never ranked in the span is one row, whose point is null: no row at all is
+        // an id no instrument has. The zone goes by its name: in Postgres `-05` is five hours to
+        // the east.
+        let rows = sqlx::query_as!(
+            PointRow,
+            r#"SELECT point.starts_at AS "starts_at?", point.rank AS "rank?",
+                      point.score AS "score?"
+               FROM barras.instruments AS instrument
+               LEFT JOIN LATERAL (
+                   SELECT DISTINCT ON (1)
+                          date_trunc($2, kept.hour, 'America/Bogota') AS starts_at,
+                          kept.rank, kept.score
+                   FROM barras.trend_history AS kept
+                   WHERE kept.instrument_id = instrument.id
+                     AND kept.hour >= $3 AND kept.hour < $4
+                   ORDER BY 1, kept.rank, kept.score DESC
+               ) AS point ON true
+               WHERE instrument.id = $1
+               ORDER BY point.starts_at"#,
+            instrument.as_uuid(),
+            unit,
+            starts.start,
+            starts.end,
+        )
+        .fetch_all(&self.read)
+        .await
+        .map_err(database)?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let points = rows.into_iter().filter_map(PointRow::read);
+        Ok(Some(points.collect::<Result<_, _>>()?))
+    }
+
     async fn prune_history(&self, before: OffsetDateTime) -> Result<u64, MarketsError> {
         let deleted = sqlx::query!("DELETE FROM barras.trend_history WHERE hour < $1", before)
             .execute(&self.primary)
             .await
             .map_err(database)?;
         Ok(deleted.rows_affected())
+    }
+}
+
+/// A point of an instrument's history, whose columns are null together when it has none.
+#[derive(Debug, Clone)]
+struct PointRow {
+    starts_at: Option<OffsetDateTime>,
+    rank: Option<i16>,
+    score: Option<i16>,
+}
+
+impl PointRow {
+    fn read(self) -> Option<Result<TrendPoint, StoreError>> {
+        let (starts_at, rank, score) = (self.starts_at?, self.rank?, self.score?);
+        let point = match (rank.try_into(), score.try_into()) {
+            (Ok(rank), Ok(score)) => Ok(TrendPoint {
+                starts_at,
+                rank,
+                score,
+            }),
+            _ => Err(StoreError::Unreadable {
+                table: "trend_history",
+            }),
+        };
+        Some(point)
     }
 }
 
@@ -371,5 +443,29 @@ mod tests {
         ] {
             assert!(trend(rank, score, &[reason.to_owned()], AT).is_err());
         }
+    }
+
+    #[test]
+    fn a_point_is_read_column_by_column_or_is_unreadable_or_none() {
+        let row = PointRow {
+            starts_at: Some(AT),
+            rank: Some(3),
+            score: Some(87),
+        };
+        let read = row.clone().read().unwrap().unwrap();
+        assert_eq!((read.starts_at, read.rank, read.score), (AT, 3, 87));
+        for (rank, score) in [(-1, 87), (3, 256)] {
+            let broken = PointRow {
+                rank: Some(rank),
+                score: Some(score),
+                ..row.clone()
+            };
+            assert!(broken.read().unwrap().is_err());
+        }
+        let none = PointRow {
+            starts_at: None,
+            ..row
+        };
+        assert!(none.read().is_none());
     }
 }
