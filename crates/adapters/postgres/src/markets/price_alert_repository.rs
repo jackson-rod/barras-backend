@@ -138,6 +138,25 @@ async fn count(
     Ok((size(counted.waiting)?, size(counted.kept)?))
 }
 
+/// Refuses the alert of `id` unless the person may make another, and keeps every other write that
+/// counts theirs out until the step ends.
+async fn make_room(
+    step: &mut PgConnection,
+    user: UserId,
+    id: PriceAlertId,
+    at: OffsetDateTime,
+) -> Result<(), MarketsError> {
+    lock_person(step, Namespace::StockTracker, user)
+        .await
+        .map_err(database)?;
+    let (waiting, kept) = count(step, user, id).await?;
+    may_add(AlertCounts {
+        waiting,
+        kept,
+        deleted: deleted(step, user, at).await?,
+    })
+}
+
 #[async_trait]
 impl PriceAlertStore for MarketsPriceAlertRepository {
     async fn list(&self, user: UserId) -> Result<Vec<PriceAlert>, MarketsError> {
@@ -162,16 +181,7 @@ impl PriceAlertStore for MarketsPriceAlertRepository {
             }
         };
         let NewPriceAlert { instrument, level } = judged?;
-        lock_person(&mut step, Namespace::StockTracker, user)
-            .await
-            .map_err(database)?;
-        let (waiting, kept) = count(&mut step, user, id).await?;
-        let deleted = deleted(&mut step, user, at).await?;
-        may_add(AlertCounts {
-            waiting,
-            kept,
-            deleted,
-        })?;
+        make_room(&mut step, user, id, at).await?;
         sqlx::query!(
             "INSERT INTO barras.price_alerts (id, user_id, instrument_id, price, direction, state, \
                  turned_on_at, created_at, updated_at) \

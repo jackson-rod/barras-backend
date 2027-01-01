@@ -128,6 +128,19 @@ async fn count(step: &mut PgConnection, user: UserId) -> Result<usize, MarketsEr
     usize::try_from(kept).map_err(|_| unreadable(TABLE))
 }
 
+/// Refuses another list unless the person may make it, and keeps every other write that counts theirs
+/// out until the step ends.
+async fn make_room(
+    step: &mut PgConnection,
+    user: UserId,
+    at: OffsetDateTime,
+) -> Result<(), MarketsError> {
+    lock_person(step, Namespace::StockTracker, user)
+        .await
+        .map_err(database)?;
+    may_add(count(step, user).await?, deleted(step, user, at).await?)
+}
+
 #[async_trait]
 impl WatchlistStore for MarketsWatchlistRepository {
     async fn list(&self, user: UserId) -> Result<WatchedMarkets, MarketsError> {
@@ -203,13 +216,7 @@ impl WatchlistStore for MarketsWatchlistRepository {
             Claimed::Repeat(mut step) => return find(&mut step, user, id).await.map(Made::Repeat),
         };
         let details = judged?;
-        lock_person(&mut step, Namespace::StockTracker, user)
-            .await
-            .map_err(database)?;
-        may_add(
-            count(&mut step, user).await?,
-            deleted(&mut step, user, at).await?,
-        )?;
+        make_room(&mut step, user, at).await?;
         sqlx::query!(
             "INSERT INTO barras.watchlists (id, user_id, name, created_at, updated_at) \
              VALUES ($1, $2, $3, $4, $4)",
