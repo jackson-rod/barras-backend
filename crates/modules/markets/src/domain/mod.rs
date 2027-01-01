@@ -21,6 +21,7 @@ pub mod market_quote;
 pub mod onboarding_code;
 pub mod price_alert;
 pub mod quote_book;
+pub mod reached_alert;
 pub mod search_text;
 pub mod symbol;
 pub mod throttle;

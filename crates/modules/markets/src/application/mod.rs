@@ -3,6 +3,7 @@
 
 mod alert_level;
 mod bars_report;
+mod check_price_alerts;
 mod create_price_alert;
 mod create_watchlist;
 mod delete_price_alert;
@@ -35,6 +36,7 @@ mod star_instrument;
 mod unstar_instrument;
 
 pub use bars_report::{BarsReport, FailedPair};
+pub use check_price_alerts::{CheckPriceAlerts, CheckPriceAlertsOutput};
 pub use create_price_alert::{CreatePriceAlert, CreatePriceAlertInput};
 pub use create_watchlist::{CreateWatchlist, CreateWatchlistInput};
 pub use delete_price_alert::DeletePriceAlert;

@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH awaited AS MATERIALIZED (\n                   SELECT DISTINCT instrument_id FROM barras.price_alerts WHERE state = 'waiting'\n               ),\n               since AS MATERIALIZED (\n                   SELECT awaited.instrument_id, minute.starts_at,\n                          max(bar.high) OVER to_now AS high, min(bar.low) OVER to_now AS low\n                   FROM awaited\n                   CROSS JOIN generate_series($1::timestamptz, $2::timestamptz, '1 minute')\n                       AS minute (starts_at)\n                   LEFT JOIN (\n                       SELECT awaited.instrument_id, bar.starts_at, bar.high, bar.low\n                       FROM awaited\n                       CROSS JOIN LATERAL (\n                           SELECT starts_at, high, low FROM barras.market_bars\n                           WHERE instrument_id = awaited.instrument_id AND interval = '1m'\n                             AND starts_at BETWEEN $1 AND $2\n                           OFFSET 0\n                       ) AS bar\n                   ) AS bar ON bar.instrument_id = awaited.instrument_id\n                           AND bar.starts_at = minute.starts_at\n                   WINDOW to_now AS (\n                       PARTITION BY awaited.instrument_id ORDER BY minute.starts_at DESC\n                   )\n               )\n               SELECT alert.id, alert.user_id, alert.turned_on_at, instrument.name, alert.price,\n                      instrument.currency\n               FROM barras.price_alerts AS alert\n               JOIN since ON since.instrument_id = alert.instrument_id\n                   AND since.starts_at = greatest(\n                       $1,\n                       -- The first minute that starts at or after it.\n                       date_bin('1 minute', alert.turned_on_at + interval '59.999999 seconds',\n                                timestamptz 'epoch')\n                   )\n               JOIN barras.instruments AS instrument ON instrument.id = alert.instrument_id\n               WHERE alert.state = 'waiting'\n                 AND ((alert.direction = 'above' AND since.high >= alert.price)\n                      OR (alert.direction = 'below' AND since.low <= alert.price))\n               ORDER BY alert.turned_on_at, alert.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_alerts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_alerts",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "turned_on_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "price_alerts",
+            "name": "turned_on_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "price",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "price_alerts",
+            "name": "price"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "currency",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instruments",
+            "name": "currency"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a8c02e652cf7b4e272536aeea41d4c044867ee66b5885f7b40a7fb74bc822a65"
+}

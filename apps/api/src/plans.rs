@@ -49,6 +49,7 @@ impl Plans for BilledPlans {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
     use barras_billing::domain::customer::{Customer, CustomerId};
@@ -70,6 +71,13 @@ mod tests {
     impl SubscriptionStore for Hangs {
         async fn reading(&self, _user: UserId) -> Result<Option<Reading>, BillingError> {
             std::future::pending().await
+        }
+
+        async fn readings(
+            &self,
+            _users: &[UserId],
+        ) -> Result<HashMap<UserId, Reading>, BillingError> {
+            unimplemented_here()
         }
 
         async fn customer(&self, _user: UserId) -> Result<Option<Customer>, BillingError> {

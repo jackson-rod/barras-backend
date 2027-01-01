@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH held AS (\n                 SELECT alert.id\n                 FROM barras.price_alerts AS alert\n                 JOIN UNNEST($1::uuid[], $2::timestamptz[]) AS read (id, turned_on_at)\n                     ON read.id = alert.id AND read.turned_on_at = alert.turned_on_at\n                 WHERE alert.state = 'waiting'\n                 FOR NO KEY UPDATE OF alert SKIP LOCKED\n             )\n             UPDATE barras.price_alerts AS alert SET state = 'fired', fired_at = $3\n             FROM held WHERE alert.id = held.id\n             RETURNING alert.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "price_alerts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TimestamptzArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6d59078b4eb41093690dd481f1ed2c44639319940eb11edb0dc0812c486878e5"
+}

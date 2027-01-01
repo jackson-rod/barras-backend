@@ -7,6 +7,7 @@ mod headlines;
 mod market_data;
 mod markets;
 mod price_alerts;
+mod reached_alerts;
 mod trends;
 mod watchlists;
 
@@ -33,6 +34,7 @@ pub use market_data::{
 
 pub use markets::FakeMarkets;
 pub use price_alerts::FakePriceAlerts;
+pub use reached_alerts::{FakeAlertNotices, FakeReachedAlerts, FakeTrackerPlans, reached_alert};
 pub use trends::{FakeHeadlineCounts, FakeTrendPublisher};
 pub use watchlists::FakeWatchlists;
 

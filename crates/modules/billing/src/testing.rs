@@ -11,7 +11,7 @@ use barras_kernel::{Clock, FixedClock, UserId};
 use time::{Duration, OffsetDateTime};
 
 use crate::application::{
-    CustomerReader, GetCustomer, GetPlan, GetSubscription, HandleNotice, PruneNotices,
+    CustomerReader, GetCustomer, GetPlan, GetPlans, GetSubscription, HandleNotice, PruneNotices,
     RemoveCustomers, RenewSubscriptions, SyncSubscription,
 };
 use crate::domain::billing_switch::BillingSwitch;
@@ -121,6 +121,14 @@ impl SubscriptionStore for FakeDatabase {
     async fn reading(&self, user: UserId) -> Result<Option<Reading>, BillingError> {
         self.outage.check()?;
         Ok(self.held(user))
+    }
+
+    async fn readings(&self, users: &[UserId]) -> Result<HashMap<UserId, Reading>, BillingError> {
+        self.outage.check()?;
+        Ok(users
+            .iter()
+            .filter_map(|user| Some((*user, self.held(*user)?)))
+            .collect())
     }
 
     async fn customer(&self, user: UserId) -> Result<Option<Customer>, BillingError> {
@@ -540,6 +548,13 @@ impl Fakes {
 
     pub fn get_plan(&self) -> GetPlan {
         GetPlan {
+            store: self.database.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn get_plans(&self) -> GetPlans {
+        GetPlans {
             store: self.database.clone(),
             clock: self.clock.clone(),
         }

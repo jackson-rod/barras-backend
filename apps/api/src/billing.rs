@@ -4,6 +4,7 @@
 //! still read from the database, and everything else answers `BILLING_UNAVAILABLE` before it
 //! reaches a port, so the ports to RevenueCat and Valkey are [`Unwired`].
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
@@ -191,6 +192,10 @@ fn unwired<T>() -> Result<T, BillingError> {
 #[async_trait]
 impl SubscriptionStore for Unwired {
     async fn reading(&self, _user: UserId) -> Result<Option<Reading>, BillingError> {
+        unwired()
+    }
+
+    async fn readings(&self, _users: &[UserId]) -> Result<HashMap<UserId, Reading>, BillingError> {
         unwired()
     }
 

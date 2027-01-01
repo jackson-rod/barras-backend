@@ -3,6 +3,7 @@
 
 mod get_customer;
 mod get_plan;
+mod get_plans;
 mod get_subscription;
 mod handle_notice;
 mod prune_notices;
@@ -13,6 +14,7 @@ mod sync_subscription;
 
 pub use get_customer::GetCustomer;
 pub use get_plan::GetPlan;
+pub use get_plans::GetPlans;
 pub use get_subscription::GetSubscription;
 pub use handle_notice::{HandleNotice, HandleNoticeInput, ReadNotice};
 pub use prune_notices::PruneNotices;
