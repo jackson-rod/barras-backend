@@ -7,6 +7,7 @@
 #[allow(dead_code)] // shared with the tests of capital and of Home, which use the rest of it
 mod support;
 
+use barras_adapter_http::testing::TestRequest;
 use barras_kernel::InstrumentId;
 use serde_json::{Value, json};
 use support::{ANA, App, BEA, assert_error};
@@ -157,4 +158,74 @@ async fn whoever_loses_pro_is_refused_and_finds_the_records_on_coming_back() {
         .psql("UPDATE barras.subscriptions SET gives_access = true");
     let back = app.sign_in(ANA).await;
     assert_eq!(app.get(&back, "/watchlists").await["lists"], json!([list]));
+}
+
+/// Every instrument of the catalog quoted now, with a day of hours, every figure drawn with the
+/// decimals a busy pair gives, so that none compresses for being like another; and the 10 lists of
+/// 50 and the 200 alerts a person may have.
+const THE_MOST: &str = "
+INSERT INTO barras.quotes_latest
+    (instrument_id, price, change_24h, high_24h, low_24h, volume_24h, quote_volume_24h, at)
+SELECT id, base * 1.01, round((random() * 20 - 10)::numeric, 2), base * 1.05, base * 0.95,
+       round((random() * 1000000)::numeric, 8), round((random() * 1000000000)::numeric, 8),
+       now() - random() * interval '30 seconds'
+FROM (SELECT id, round((random() * 90000 + 1)::numeric, 5) AS base FROM barras.instruments) AS drawn;
+INSERT INTO barras.market_bars
+    (instrument_id, interval, starts_at, open, high, low, close, volume)
+SELECT id, '1h', date_trunc('hour', now()) - n * interval '1 hour', price, price * 1.1, price * 0.9,
+       price, 1
+FROM (SELECT id, n, round((random() * 90000 + 1)::numeric, 5) AS price
+      FROM barras.instruments, generate_series(0, 47) AS n) AS drawn;
+WITH made AS (
+    INSERT INTO barras.watchlists (id, user_id, name, created_at, updated_at)
+    SELECT uuidv7(), users.id, 'Lista ' || n, now(), now()
+    FROM barras.users, generate_series(1, 10) AS n
+    RETURNING id
+)
+INSERT INTO barras.watchlist_items (watchlist_id, position, instrument_id)
+SELECT id, place, instrument_id
+FROM (SELECT made.id, instruments.id AS instrument_id,
+             row_number() OVER (PARTITION BY made.id ORDER BY random()) AS place
+      FROM made, barras.instruments) AS drawn
+WHERE place <= 50;
+INSERT INTO barras.price_alerts (id, user_id, instrument_id, price, direction, state, turned_on_at,
+                                 fired_at, created_at, updated_at)
+SELECT uuidv7(), users.id, drawn.id, round((random() * 90000 + 1)::numeric, 5), 'above',
+       CASE WHEN n <= 50 THEN 'waiting' ELSE 'fired' END, now(), CASE WHEN n > 50 THEN now() END,
+       now(), now()
+FROM barras.users, generate_series(1, 200) AS n
+JOIN (SELECT id, row_number() OVER () AS place, count(*) OVER () AS size
+      FROM barras.instruments) AS drawn ON drawn.place = 1 + n % drawn.size";
+
+// ADR-0014 holds every answer to 64 KB compressed.
+#[tokio::test]
+async fn the_largest_lists_and_alerts_stay_under_64_kb_compressed() {
+    let app = App::start().await;
+    let ana = on_pro(&app, ANA).await;
+    app.postgres.psql(THE_MOST);
+
+    for (path, held, count) in [
+        ("/watchlists", "lists", 10),
+        ("/price-alerts", "items", 200),
+    ] {
+        assert_eq!(
+            app.get(&ana, path).await[held].as_array().unwrap().len(),
+            count
+        );
+        let request = TestRequest::new("GET", &format!("/api/v1{path}"))
+            .header("authorization", &format!("Bearer {ana}"))
+            .header("accept-encoding", "gzip");
+
+        let response = app.client.send(request).await;
+
+        assert_eq!(response.header("content-encoding"), Some("gzip"));
+        let size = response.bytes().len();
+        println!("{path}: {size} bytes in gzip");
+        // Over 4 KB, so that what is measured is not an answer with nothing in it.
+        assert!((4_000..64 * 1024).contains(&size), "{path}: {size}");
+    }
+    let lists = app.get(&ana, "/watchlists").await;
+    let instruments = lists["instruments"].as_array().unwrap();
+    println!("{} instruments; one: {}", instruments.len(), instruments[0]);
+    assert!(instruments.len() > 50);
 }
