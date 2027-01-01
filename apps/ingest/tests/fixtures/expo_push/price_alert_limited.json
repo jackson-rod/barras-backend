@@ -1,5 +1,5 @@
 {
-  "origin": "Written by hand on 2027-01-02: the request of a price alert's notice (BAR-57 plan R10), refused with a 429 that asks for a longer wait than the job has. The token is made up.",
+  "origin": "Written by hand on 2027-01-01: the request of a price alert's notice (BAR-57 plan R10), refused with a 429 that asks for a longer wait than the job has. The token is made up.",
   "exchanges": [
     {
       "request": {

@@ -189,7 +189,7 @@ Edit its file with `sudoedit`, in `/etc/barras`, then deploy by hand the commit 
 | Secret | How |
 | --- | --- |
 | The mail server's, the app's ids | Edit `api.env` and `ingest.env` |
-| Expo's, `INGEST_EXPO_ACCESS_TOKEN` | Edit `ingest.env`. The address of its service comes with the deploy, so an empty token stops `barras-ingest` from starting; with a wrong or revoked one no alert is spent: each waits, and the jobs `check_price_alerts`, in every minute that reaches one, and `read_push_receipts` fail with `PUSH_REFUSED`, in the logs and in `ingest_runs`, until the token is right. An alert whose price came and went more than 1,000 minutes before that is not told |
+| Expo's, `INGEST_EXPO_ACCESS_TOKEN` | Edit `ingest.env`. The address of its service comes with the deploy, so an empty token stops `barras-ingest` from starting; when Expo answers 401 or 403, as to a wrong or revoked one, no alert is spent: each waits, and the jobs `check_price_alerts`, in every minute that reaches one, and `read_push_receipts` fail with `PUSH_REFUSED`, in the logs and in `ingest_runs`, until the token is right. An alert whose price came and went more than 1,000 minutes before that is not told |
 | RevenueCat's, `API_REVENUECAT_…` and `INGEST_REVENUECAT_…` | Add or edit the three of `api.env` and the two of `ingest.env` at once, each file with its own key (section 4 says what each may do): with only some of a file's the binary does not start, and with none billing is off |
 | `API_ACCESS_TOKEN_KEYS` | Add a second key, `staging-2:<key>`, and deploy; move it first, and deploy; 15 minutes later, remove the old one, and deploy. A key: `openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0` |
 | `API_HMAC_KEY` | Edit it: the email codes on their way stop working |

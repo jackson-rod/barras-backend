@@ -48,7 +48,7 @@ In `apps/ingest/src/subscriptions.rs`, as `barras_ingest`:
 | Use case | What it does |
 | --- | --- |
 | `GetPlan` | The plan of a person and its end, from what is held; it never waits for RevenueCat |
-| `GetPlans` | The plan of each of many people, in one query, for the job that fires the price alerts |
+| `GetPlans` | The plan of each of many people, in one query, for the job that fires the price alerts; one whose subscriptions cannot be read is left out |
 | `GetSubscription` | What a person is told of their subscription, from what is held |
 | `GetCustomer` | The random id by which RevenueCat knows a person, made the first time |
 | `SyncSubscription` | Reads a person at once, at most 20 times an hour and 240 a minute for everybody, and answers their subscription |

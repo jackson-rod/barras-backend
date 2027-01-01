@@ -26,8 +26,8 @@
 --                  a reading of RevenueCat says, makes no person's id there and changes none, and
 --                  of the notices handled it reads their time alone, to delete the old ones; and
 --                  barras.billing_removals, the ids of accounts deleted, and barras.push_tickets,
---                  the notifications whose receipt is still to be read, are its alone, and it
---                  changes no ticket
+--                  the notifications whose receipt is still to be read, are its alone, whose
+--                  rows it may lock
 
 \set ON_ERROR_STOP on
 -- An error names no statement, and so no password.
@@ -198,8 +198,8 @@ ORDER BY position
 -- The jobs and `notify` write the ticket of each notification sent, and one job reads its receipt and
 -- forgets it (BAR-57 plan R11): barras_ingest keeps those rights alone, and barras_api does nothing
 -- with them. No job changes a ticket: Postgres asks for the right to change a column of whoever locks a
--- row, as the jobs do to pass over those that a purge holds. As above, a run before the migration that makes the table changes
--- nothing.
+-- row, as the jobs do to pass over those that a purge holds. As above, a run before the migration that
+-- makes the table changes nothing.
 SELECT rights
 FROM unnest(ARRAY[
     'REVOKE ALL ON TABLE barras.push_tickets FROM barras_api, barras_ingest',
