@@ -1,6 +1,7 @@
 //! The routes of what a person on Pro follows: their lists of instruments and their price alerts
-//! (BAR-53 spec §3.10, §3.11; BAR-57 plan R1 to R5). Each needs `STOCK_TRACKER`, the reads and the
-//! deletions too: whoever loses Pro keeps the records, and finds them on coming back.
+//! (BAR-53 spec §3.10, §3.11; BAR-57 plan R1 to R5). What makes or changes one
+//! needs `STOCK_TRACKER`. The reads and the deletions do not: whoever loses Pro keeps the records, which
+//! are their data, and finds them as they were on coming back.
 
 use std::sync::Arc;
 
@@ -43,8 +44,9 @@ type UseCases = State<Arc<TrackerUseCases>>;
 
 /// The routes of the lists and the price alerts, over `use_cases`.
 pub fn tracker_routes(use_cases: TrackerUseCases) -> ApiRouter {
-    let read = || Access::to_with_feature(Permission::MarketsRead, Feature::StockTracker);
+    let read = || Access::to(Permission::MarketsRead);
     let write = || Access::to_with_feature(Permission::MarketsWrite, Feature::StockTracker);
+    let delete = || Access::to(Permission::MarketsWrite);
     ApiRouter::new()
         .route(routes!(list_watchlists), read(), &[E::UNAVAILABLE])
         .route(
@@ -71,7 +73,7 @@ pub fn tracker_routes(use_cases: TrackerUseCases) -> ApiRouter {
         )
         .route(
             routes!(delete_watchlist),
-            write(),
+            delete(),
             &[E::WATCHLIST_NOT_FOUND, E::UNAVAILABLE],
         )
         .route(routes!(list_price_alerts), read(), &[E::UNAVAILABLE])
@@ -103,7 +105,7 @@ pub fn tracker_routes(use_cases: TrackerUseCases) -> ApiRouter {
         )
         .route(
             routes!(delete_price_alert),
-            write(),
+            delete(),
             &[E::ALERT_NOT_FOUND, E::UNAVAILABLE],
         )
         .with_state(Arc::new(use_cases))
@@ -122,6 +124,7 @@ fn refused_id(error: &E) -> &'static [&'static str] {
 /// Every list in one answer, 10 at most and so with no cursor, in the order they were made; each
 /// names its instruments by id, and `instruments` holds each of them once, in the shape of Mercados'
 /// list. A delisted one stays, with `delistedAt`, until the person takes it out.
+/// Without Pro a person still reads and deletes their lists, and neither makes nor changes one.
 #[utoipa::path(
     get,
     path = "/watchlists",
@@ -227,7 +230,8 @@ async fn delete_watchlist(
 /// The person's price alerts.
 ///
 /// Those that wait and those that fired, in one answer, 200 at most and so with no cursor, the newest
-/// made first.
+/// made first. Without Pro a person still reads and deletes their alerts, but one that waits tells
+/// nobody until they are on Pro again.
 #[utoipa::path(
     get,
     path = "/price-alerts",

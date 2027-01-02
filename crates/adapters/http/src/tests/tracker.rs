@@ -219,11 +219,17 @@ fn routes(fixture: &Fixture) -> [(&'static str, String, Option<Value>); 8] {
 }
 
 #[tokio::test]
-async fn whoever_is_not_on_pro_or_not_signed_in_or_finds_an_outage_is_refused_on_each_route() {
+async fn without_pro_a_person_reads_and_deletes_alone_and_each_route_refuses_nobody_and_an_outage()
+{
     let fixture = Fixture::start().await;
     for (method, path, body) in routes(&fixture) {
         let lite = fixture.send(method, LITE, &path, body.as_ref()).await;
-        assert_error(&lite, 403, "PLAN_REQUIRED");
+        match (method, path.starts_with(LISTS)) {
+            ("GET", _) => assert_eq!(lite.status, 200, "{path}"),
+            ("DELETE", true) => assert_error(&lite, 404, "WATCHLIST_NOT_FOUND"),
+            ("DELETE", false) => assert_error(&lite, 404, "ALERT_NOT_FOUND"),
+            _ => assert_error(&lite, 403, "PLAN_REQUIRED"),
+        }
         let nobody = fixture.send(method, "no-token", &path, body.as_ref()).await;
         assert_error(&nobody, 401, "UNAUTHENTICATED");
     }
@@ -456,7 +462,7 @@ async fn an_alert_that_breaks_its_rules_or_cannot_wait_is_refused() {
 }
 
 #[tokio::test]
-async fn each_route_says_it_needs_the_tracker_and_lists_its_codes() {
+async fn each_route_that_makes_or_changes_says_it_needs_the_tracker_and_each_lists_its_codes() {
     let fixture = Fixture::start().await;
     let document = fixture.app.openapi();
     assert_eq!(metadata_problems(document), Vec::<String>::new());
@@ -464,7 +470,6 @@ async fn each_route_says_it_needs_the_tracker_and_lists_its_codes() {
     let everyone = [
         "MARKETS_UNAVAILABLE",
         "PERMISSION_DENIED",
-        "PLAN_REQUIRED",
         "RATE_LIMITED",
         "TOKEN_EXPIRED",
         "UNAUTHENTICATED",
@@ -514,10 +519,14 @@ async fn each_route_says_it_needs_the_tracker_and_lists_its_codes() {
         (alert, "delete", vec!["ALERT_NOT_FOUND"]),
     ] {
         let operation = &document["paths"][path][method];
-        let mut codes = [&own[..], &everyone].concat();
+        let (feature, plan) = match method {
+            "get" | "delete" => ("none", &[][..]),
+            _ => ("STOCK_TRACKER", &["PLAN_REQUIRED"][..]),
+        };
+        let mut codes = [&own[..], &everyone, plan].concat();
         codes.sort_unstable();
         assert_eq!(operation["x-error-codes"], json!(codes), "{method} {path}");
-        assert_eq!(operation["x-plan-feature"], "STOCK_TRACKER");
+        assert_eq!(operation["x-plan-feature"], feature, "{method} {path}");
         let permission = match method {
             "get" => "markets:read",
             _ => "markets:write",

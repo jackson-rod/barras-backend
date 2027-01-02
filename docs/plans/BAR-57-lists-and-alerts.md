@@ -6,7 +6,7 @@ What is there: the favourites, `SendNotification` and `ExpoPushSender`, which on
 
 ## Rules
 
-- **R1. All of it is of `STOCK_TRACKER`,** which every route declares: reads and deletions too (spec §3.17). Losing Pro deletes nothing.
+- **R1. Making or changing a list or an alert is of `STOCK_TRACKER`.** The reads and the deletions ask for no plan: losing Pro deletes nothing, and the records are the person's data (the owner, 2027-01-02; spec §3.10, §3.11).
 - **R2. Lists.** At most 10 for each person, `WATCHLIST_LIMIT_REACHED`; a name of 1 to 40 characters, trimmed; at most 50 instruments, each once, in the order given. `PUT` takes the name and the instruments whole. `GET` answers each list with the ids of its instruments in order, and beside the lists each of those instruments once, as Mercados' list shows it, in a fixed number of queries: 10 lists of 50 would otherwise repeat the same prices and lines. The largest answer is measured against the 64 KB. A delisted instrument stays until the person removes it; one that does not exist is `INSTRUMENT_NOT_FOUND`.
 - **R3. Alerts.** The price is in the instrument's currency, and over 0. `direction`, `above` or `below`, follows from the quote; a price equal to the quote's is `ALERT_ALREADY_REACHED`. At most 50 wait for each person, and at most 200 are kept, the fired ones among them, since the list answers them all: `ALERT_LIMIT_REACHED` past either. `PUT` takes a price, judges it as a new one, and turns the alert on again. `state` is `waiting` or `fired`, with `firedAt`.
 - **R4. What has a live price** is a listed instrument of a class that the feed prices; any other is `ALERT_NOT_AVAILABLE`. With no quote of the last 15 minutes there is no telling whether the price must rise or fall: `MARKETS_UNAVAILABLE`.

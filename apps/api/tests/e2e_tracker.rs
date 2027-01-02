@@ -138,7 +138,7 @@ async fn a_person_on_pro_asks_to_be_told_of_a_price_and_turns_a_fired_alert_on_a
 }
 
 #[tokio::test]
-async fn whoever_loses_pro_is_refused_and_finds_the_records_on_coming_back() {
+async fn whoever_loses_pro_reads_and_deletes_the_records_and_changes_none() {
     let app = App::start().await;
     let ana = on_pro(&app, ANA).await;
     let list = app.record(
@@ -150,14 +150,15 @@ async fn whoever_loses_pro_is_refused_and_finds_the_records_on_coming_back() {
     app.postgres
         .psql("UPDATE barras.subscriptions SET gives_access = false");
     let lite = app.sign_in(ANA).await;
-    for path in ["/watchlists", "/price-alerts"] {
-        let refused = app.send("GET", path, &lite, None).await;
-        assert_error(&refused, 403, "PLAN_REQUIRED");
-    }
-    app.postgres
-        .psql("UPDATE barras.subscriptions SET gives_access = true");
-    let back = app.sign_in(ANA).await;
-    assert_eq!(app.get(&back, "/watchlists").await["lists"], json!([list]));
+    assert_eq!(app.get(&lite, "/watchlists").await["lists"], json!([list]));
+    assert_eq!(app.get(&lite, "/price-alerts").await["items"], json!([]));
+    let one = format!("/watchlists/{}", list["id"].as_str().unwrap());
+    let change = json!({ "name": "Otra", "instrumentIds": [] });
+    let refused = app.send("PUT", &one, &lite, Some(change)).await;
+    assert_error(&refused, 403, "PLAN_REQUIRED");
+    let deleted = app.send("DELETE", &one, &lite, None).await;
+    assert_eq!(deleted.status, 200);
+    assert_eq!(app.get(&lite, "/watchlists").await["lists"], json!([]));
 }
 
 /// Every instrument of the catalog quoted now, with a day of hours, every figure drawn with the

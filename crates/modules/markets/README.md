@@ -6,7 +6,7 @@ shares of the COLCAP, each with its symbol, its name, its class and its currency
 migrations write the catalog. An instrument is never deleted: one that leaves its source is
 delisted by a migration, and leaves every list but a person's own, and the catalog's reads,
 with it; its page in Mercados stays (BAR-36 plan R3). It also keeps the instruments each person
-starred, their favourites (BAR-32 spec §3.12), and, of whoever is on Pro, their lists of instruments
+starred, their favourites (BAR-32 spec §3.12), and, of whoever is or was on Pro, their lists of instruments
 and their price alerts (BAR-53 spec §3.10, §3.11).
 
 ## Routes
@@ -19,7 +19,7 @@ kernel's catalog, or `markets:write`, and sits behind the bearer guard, which an
 `UNAUTHENTICATED` or `TOKEN_EXPIRED` unless the token is accepted, then 403 `PERMISSION_DENIED`
 unless the token's role grants the permission, then 429 `RATE_LIMITED` past what a person may ask of
 the node (ADR-0062). The trend history needs a plan feature to be reached, `FULL_HISTORY`, and
-the lists and the price alerts another, `STOCK_TRACKER`, without which the guard answers 403 `PLAN_REQUIRED`; the bars judge the plan by what is asked,
+making or changing a list or a price alert another, `STOCK_TRACKER`, without which the guard answers 403 `PLAN_REQUIRED`; the bars judge the plan by what is asked,
 and the trends, with the `trend` of a page, show more or less of the ranking by it.
 
 | Route | Access | Use case | Error codes |
@@ -35,14 +35,14 @@ and the trends, with the `trend` of a page, show more or less of the ranking by 
 | `GET /api/v1/me/favorites` | `markets:read` | `ListFavorites` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `PUT /api/v1/me/favorites/{instrumentId}` | `markets:write` | `StarInstrument` | `FAVORITE_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `DELETE /api/v1/me/favorites/{instrumentId}` | `markets:write` | `UnstarInstrument` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
-| `GET /api/v1/watchlists` | `markets:read`, `STOCK_TRACKER` | `ListWatchlists` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `GET /api/v1/watchlists` | `markets:read` | `ListWatchlists` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/watchlists` | `markets:write`, `STOCK_TRACKER` | `CreateWatchlist` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED`, `WATCHLIST_LIMIT_REACHED` |
 | `PUT /api/v1/watchlists/{watchlistId}` | `markets:write`, `STOCK_TRACKER` | `EditWatchlist` | `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED`, `WATCHLIST_NOT_FOUND` |
-| `DELETE /api/v1/watchlists/{watchlistId}` | `markets:write`, `STOCK_TRACKER` | `DeleteWatchlist` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `WATCHLIST_NOT_FOUND` |
-| `GET /api/v1/price-alerts` | `markets:read`, `STOCK_TRACKER` | `ListPriceAlerts` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/watchlists/{watchlistId}` | `markets:write` | `DeleteWatchlist` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `WATCHLIST_NOT_FOUND` |
+| `GET /api/v1/price-alerts` | `markets:read` | `ListPriceAlerts` | `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 | `POST /api/v1/price-alerts` | `markets:write`, `STOCK_TRACKER` | `CreatePriceAlert` | `ALERT_ALREADY_REACHED`, `ALERT_LIMIT_REACHED`, `ALERT_NOT_AVAILABLE`, `INSTRUMENT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `RECORD_DELETED`, `RECORD_ID_TAKEN`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
 | `PUT /api/v1/price-alerts/{alertId}` | `markets:write`, `STOCK_TRACKER` | `EditPriceAlert` | `ALERT_ALREADY_REACHED`, `ALERT_LIMIT_REACHED`, `ALERT_NOT_AVAILABLE`, `ALERT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED`, `VALIDATION_FAILED` |
-| `DELETE /api/v1/price-alerts/{alertId}` | `markets:write`, `STOCK_TRACKER` | `DeletePriceAlert` | `ALERT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `PLAN_REQUIRED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
+| `DELETE /api/v1/price-alerts/{alertId}` | `markets:write` | `DeletePriceAlert` | `ALERT_NOT_FOUND`, `MARKETS_UNAVAILABLE`, `PERMISSION_DENIED`, `RATE_LIMITED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` |
 
 The list takes `class`, `crypto` or `stocks`; `q`, a `SearchText`; `limit`, 1 to 50, 20 by
 default; and `after`, the cursor of the page before. A `q` or a `class` that breaks its rule, or an

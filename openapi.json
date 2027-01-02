@@ -17633,7 +17633,7 @@
     },
     "/api/v1/price-alerts": {
       "get": {
-        "description": "Those that wait and those that fired, in one answer, 200 at most and so with no cursor, the newest\nmade first.",
+        "description": "Those that wait and those that fired, in one answer, 200 at most and so with no cursor, the newest\nmade first. Without Pro a person still reads and deletes their alerts, but one that waits tells\nnobody until they are on Pro again.",
         "operationId": "list_price_alerts",
         "responses": {
           "200": {
@@ -17694,13 +17694,12 @@
         "x-error-codes": [
           "MARKETS_UNAVAILABLE",
           "PERMISSION_DENIED",
-          "PLAN_REQUIRED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],
         "x-permission": "markets:read",
-        "x-plan-feature": "STOCK_TRACKER"
+        "x-plan-feature": "none"
       },
       "post": {
         "description": "The server says from the instrument's quote whether it must rise or fall to the price. One sent\nagain under its `id` is made once: when no answer came, or a 503 did, send the same body again. A\nperson has at most 50 alerts waiting, and keeps at most 200 in all.",
@@ -17916,13 +17915,12 @@
           "ALERT_NOT_FOUND",
           "MARKETS_UNAVAILABLE",
           "PERMISSION_DENIED",
-          "PLAN_REQUIRED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],
         "x-permission": "markets:write",
-        "x-plan-feature": "STOCK_TRACKER"
+        "x-plan-feature": "none"
       },
       "put": {
         "description": "The price is judged as a new alert's, by the quote of now, and the alert waits from this moment,\nwhether it waited before or had fired.",
@@ -20395,7 +20393,7 @@
     },
     "/api/v1/watchlists": {
       "get": {
-        "description": "Every list in one answer, 10 at most and so with no cursor, in the order they were made; each\nnames its instruments by id, and `instruments` holds each of them once, in the shape of Mercados'\nlist. A delisted one stays, with `delistedAt`, until the person takes it out.",
+        "description": "Every list in one answer, 10 at most and so with no cursor, in the order they were made; each\nnames its instruments by id, and `instruments` holds each of them once, in the shape of Mercados'\nlist. A delisted one stays, with `delistedAt`, until the person takes it out.\nWithout Pro a person still reads and deletes their lists, and neither makes nor changes one.",
         "operationId": "list_watchlists",
         "responses": {
           "200": {
@@ -20456,13 +20454,12 @@
         "x-error-codes": [
           "MARKETS_UNAVAILABLE",
           "PERMISSION_DENIED",
-          "PLAN_REQUIRED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED"
         ],
         "x-permission": "markets:read",
-        "x-plan-feature": "STOCK_TRACKER"
+        "x-plan-feature": "none"
       },
       "post": {
         "description": "One sent again under its `id` is made once: when no answer came, or a 503 did, send the same body\nagain. A person has at most 10 lists, each of at most 50 instruments; two may have the same name.",
@@ -20675,14 +20672,13 @@
         "x-error-codes": [
           "MARKETS_UNAVAILABLE",
           "PERMISSION_DENIED",
-          "PLAN_REQUIRED",
           "RATE_LIMITED",
           "TOKEN_EXPIRED",
           "UNAUTHENTICATED",
           "WATCHLIST_NOT_FOUND"
         ],
         "x-permission": "markets:write",
-        "x-plan-feature": "STOCK_TRACKER"
+        "x-plan-feature": "none"
       },
       "put": {
         "operationId": "edit_watchlist",
