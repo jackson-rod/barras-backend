@@ -454,6 +454,30 @@ fn the_jobs_that_ask_revenuecat_are_registered_once_it_is_configured_and_the_pru
     }
 }
 
+// Its database is unreachable, so nobody is sent anything.
+#[test]
+fn the_jobs_that_ask_expo_are_registered_once_it_is_configured_alone() {
+    let off = [
+        ("INGEST_EXPO_PUSH_URL", ""),
+        ("INGEST_EXPO_ACCESS_TOKEN", ""),
+    ];
+    let on = [("INGEST_EXPO_ACCESS_TOKEN", "e2e-process-robot-token")];
+    for (variables, asks) in [(&on[..], true), (&off[..], false)] {
+        let serving = serve(&unreachable_database(), variables);
+
+        let metrics = get(serving.internal, "/metrics");
+        let output = serving.binary.terminate(PATIENCE);
+
+        let metrics = text(metrics.bytes());
+        for job in ["check_price_alerts", "read_push_receipts"] {
+            let series = format!(r#"ingest_job_runs_total{{job="{job}",outcome="succeeded"}}"#);
+            assert_eq!(metrics.contains(&series), asks, "{series}: {metrics}");
+        }
+        assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
+        assert!(!text(&output.stdout).contains("robot-token"));
+    }
+}
+
 /// Whether `line` is the event of a pruning that succeeded. The other jobs that run at start, the
 /// capital snapshots' among them, log theirs too.
 fn is_a_pruning_that_succeeded(line: &Value) -> bool {
@@ -841,6 +865,8 @@ fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
         &[
             ("APP_ENV", "production"),
             ("INGEST_REVENUECAT_TEST_PURCHASES", "ignored"),
+            ("INGEST_EXPO_PUSH_URL", ""),
+            ("INGEST_EXPO_ACCESS_TOKEN", ""),
         ],
     );
 
@@ -856,8 +882,12 @@ fn outside_local_every_line_of_the_log_is_json_from_listening_to_stopped() {
         .collect();
     // The internal port logs no request; the runner logs what it could not do without its
     // database, and that it stops.
-    let first = ["billing is off: RevenueCat is not configured", "listening"];
-    assert_eq!(messages[..2], first, "{messages:?}");
+    let first = [
+        "billing is off: RevenueCat is not configured",
+        "push notifications are off: Expo is not configured",
+        "listening",
+    ];
+    assert_eq!(messages[..3], first, "{messages:?}");
     assert_eq!(messages.last(), Some(&"stopped"), "{messages:?}");
     for logged in ["shutting down", "the job runner stops"] {
         assert!(messages.contains(&logged), "{messages:?}");

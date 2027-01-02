@@ -3445,6 +3445,34 @@
         ],
         "type": "object"
       },
+      "NewPriceAlert": {
+        "additionalProperties": false,
+        "description": "An alert to make.",
+        "properties": {
+          "id": {
+            "description": "The alert's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "instrumentId": {
+            "description": "The instrument to watch. It never changes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "price": {
+            "description": "The price to be told of, above zero, in the instrument's currency.",
+            "example": "90000.5",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "instrumentId",
+          "price"
+        ],
+        "type": "object"
+      },
       "NewReceipt": {
         "additionalProperties": false,
         "description": "The text of a receipt, read on the phone. It is never stored: the draft keeps the merchant, the\ndate and the total alone.",
@@ -3579,6 +3607,35 @@
           "toAccountId",
           "sent",
           "occurredAt"
+        ],
+        "type": "object"
+      },
+      "NewWatchlist": {
+        "additionalProperties": false,
+        "description": "A list to make.",
+        "properties": {
+          "id": {
+            "description": "The list's id, a UUID version 7 the app makes once and sends on every try.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "instrumentIds": {
+            "description": "The ids of its instruments, in the order they are shown, each once; `[]` for none yet.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 40 characters once trimmed, on one line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "instrumentIds"
         ],
         "type": "object"
       },
@@ -4284,6 +4341,80 @@
               "$ref": "#/components/schemas/Market"
             },
             "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PriceAlert": {
+        "description": "A price the person asked to be told of.",
+        "properties": {
+          "direction": {
+            "description": "`above`, when the instrument must rise to the price, or `below`, when it must fall to it: as\nits quote said when the alert was last turned on.",
+            "type": "string"
+          },
+          "firedAt": {
+            "description": "When it fired; `null` while it waits. RFC 3339, UTC.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "instrument": {
+            "$ref": "#/components/schemas/Instrument"
+          },
+          "price": {
+            "description": "The price, a decimal string in the instrument's currency.",
+            "example": "90000.5",
+            "type": "string"
+          },
+          "state": {
+            "description": "`waiting`, or `fired` once the price was reached: then it rests until it is turned on again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "instrument",
+          "price",
+          "direction",
+          "state"
+        ],
+        "type": "object"
+      },
+      "PriceAlertUpdate": {
+        "additionalProperties": false,
+        "description": "What an alert becomes.",
+        "properties": {
+          "price": {
+            "description": "The price to be told of, above zero, in the instrument's currency: the one it had, to turn it\non again, or another.",
+            "example": "90000.5",
+            "pattern": "^[0-9]{1,18}(\\.[0-9]{1,18})?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price"
+        ],
+        "type": "object"
+      },
+      "PriceAlerts": {
+        "description": "The person's price alerts.",
+        "properties": {
+          "items": {
+            "description": "Those that wait and those that fired, the newest made first.",
+            "items": {
+              "$ref": "#/components/schemas/PriceAlert"
+            },
+            "maxItems": 200,
             "type": "array"
           }
         },
@@ -7661,6 +7792,110 @@
         ],
         "type": "object"
       },
+      "SuccessEnvelope_PriceAlert": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "A price the person asked to be told of.",
+            "properties": {
+              "direction": {
+                "description": "`above`, when the instrument must rise to the price, or `below`, when it must fall to it: as\nits quote said when the alert was last turned on.",
+                "type": "string"
+              },
+              "firedAt": {
+                "description": "When it fired; `null` while it waits. RFC 3339, UTC.",
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "instrument": {
+                "$ref": "#/components/schemas/Instrument"
+              },
+              "price": {
+                "description": "The price, a decimal string in the instrument's currency.",
+                "example": "90000.5",
+                "type": "string"
+              },
+              "state": {
+                "description": "`waiting`, or `fired` once the price was reached: then it rests until it is turned on again.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "instrument",
+              "price",
+              "direction",
+              "state"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_PriceAlerts": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The person's price alerts.",
+            "properties": {
+              "items": {
+                "description": "Those that wait and those that fired, the newest made first.",
+                "items": {
+                  "$ref": "#/components/schemas/PriceAlert"
+                },
+                "maxItems": 200,
+                "type": "array"
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
       "SuccessEnvelope_Repetition": {
         "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
         "properties": {
@@ -8451,6 +8686,111 @@
               "items",
               "more",
               "disclaimer",
+              "sources"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Watchlist": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "One of the person's lists.",
+            "properties": {
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "instrumentIds": {
+                "description": "The ids of its instruments, in the order they are shown.",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instrumentIds"
+            ],
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message",
+          "data",
+          "code"
+        ],
+        "type": "object"
+      },
+      "SuccessEnvelope_Watchlists": {
+        "description": "The body of every successful response. `success` is always true and `code` is always the\nHTTP status of the response.",
+        "properties": {
+          "code": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "data": {
+            "description": "The person's lists, and the instruments they hold.",
+            "properties": {
+              "instruments": {
+                "description": "Each instrument of the lists, once however many hold it, by name.",
+                "items": {
+                  "$ref": "#/components/schemas/Market"
+                },
+                "type": "array"
+              },
+              "lists": {
+                "description": "In the order they were made.",
+                "items": {
+                  "$ref": "#/components/schemas/Watchlist"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "sources": {
+                "description": "Whom the prices are owed to, which the screen that shows them must say; empty when no source\nprices any of the instruments.",
+                "items": {
+                  "$ref": "#/components/schemas/MarketAttribution"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "lists",
+              "instruments",
               "sources"
             ],
             "type": "object"
@@ -9332,6 +9672,88 @@
         "required": [
           "email",
           "code"
+        ],
+        "type": "object"
+      },
+      "Watchlist": {
+        "description": "One of the person's lists.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "instrumentIds": {
+            "description": "The ids of its instruments, in the order they are shown.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "instrumentIds"
+        ],
+        "type": "object"
+      },
+      "WatchlistUpdate": {
+        "additionalProperties": false,
+        "description": "What a list becomes: whole, so that an instrument left out leaves it.",
+        "properties": {
+          "instrumentIds": {
+            "description": "The ids of its instruments, in the order they are shown, each once; `[]` for none.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "name": {
+            "description": "1 to 40 characters once trimmed, on one line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "instrumentIds"
+        ],
+        "type": "object"
+      },
+      "Watchlists": {
+        "description": "The person's lists, and the instruments they hold.",
+        "properties": {
+          "instruments": {
+            "description": "Each instrument of the lists, once however many hold it, by name.",
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "type": "array"
+          },
+          "lists": {
+            "description": "In the order they were made.",
+            "items": {
+              "$ref": "#/components/schemas/Watchlist"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "sources": {
+            "description": "Whom the prices are owed to, which the screen that shows them must say; empty when no source\nprices any of the instruments.",
+            "items": {
+              "$ref": "#/components/schemas/MarketAttribution"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "lists",
+          "instruments",
+          "sources"
         ],
         "type": "object"
       }
@@ -17209,6 +17631,425 @@
         "x-plan-feature": "none"
       }
     },
+    "/api/v1/price-alerts": {
+      "get": {
+        "description": "Those that wait and those that fired, in one answer, 200 at most and so with no cursor, the newest\nmade first. Without Pro a person still reads and deletes their alerts, but one that waits tells\nnobody until they are on Pro again.",
+        "operationId": "list_price_alerts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PriceAlerts"
+                }
+              }
+            },
+            "description": "The alerts"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The person's price alerts.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "The server says from the instrument's quote whether it must rise or fall to the price. One sent\nagain under its `id` is made once: when no answer came, or a 503 did, send the same body again. A\nperson has at most 50 alerts waiting, and keeps at most 200 in all.",
+        "operationId": "create_price_alert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPriceAlert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PriceAlert"
+                }
+              }
+            },
+            "description": "An earlier try had made it: the alert as it is now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PriceAlert"
+                }
+              }
+            },
+            "description": "The alert made, which waits"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: no instrument has that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ALERT_NOT_AVAILABLE`: the instrument has no live price, as a stock or a delisted one; `ALERT_ALREADY_REACHED`: the instrument is at that price now; `ALERT_LIMIT_REACHED`: the person has 50 alerts waiting, or 200 in all, or deleted too many records of late; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the record of that `id`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, or a new `id` was made over 90 days ago or over a day ahead"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later, as when the instrument has no quote of the last 15 minutes"
+          }
+        },
+        "summary": "Asks to be told when an instrument reaches a price.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "ALERT_ALREADY_REACHED",
+          "ALERT_LIMIT_REACHED",
+          "ALERT_NOT_AVAILABLE",
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "RATE_LIMITED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "STOCK_TRACKER"
+      }
+    },
+    "/api/v1/price-alerts/{alertId}": {
+      "delete": {
+        "description": "Its `id` stays spent: a try to make it that arrives late answers `RECORD_DELETED`.",
+        "operationId": "delete_price_alert",
+        "parameters": [
+          {
+            "description": "The alert's id",
+            "in": "path",
+            "name": "alertId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The alert is deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ALERT_NOT_FOUND`: the person has no alert of that id"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes an alert, whether it waits or fired.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "ALERT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "description": "The price is judged as a new alert's, by the quote of now, and the alert waits from this moment,\nwhether it waited before or had fired.",
+        "operationId": "edit_price_alert",
+        "parameters": [
+          {
+            "description": "The alert's id",
+            "in": "path",
+            "name": "alertId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceAlertUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_PriceAlert"
+                }
+              }
+            },
+            "description": "The alert, which waits"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ALERT_NOT_FOUND`: the person has no alert of that id"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`ALERT_NOT_AVAILABLE`: the instrument has no live price any more; `ALERT_ALREADY_REACHED`: the instrument is at that price now; `ALERT_LIMIT_REACHED`: 50 other alerts of the person's wait"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: `price` is missing or is not a price"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later, as when the instrument has no quote of the last 15 minutes"
+          }
+        },
+        "summary": "Gives an alert a price, the one it had or another, and turns it on again.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "ALERT_ALREADY_REACHED",
+          "ALERT_LIMIT_REACHED",
+          "ALERT_NOT_AVAILABLE",
+          "ALERT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "STOCK_TRACKER"
+      }
+    },
     "/api/v1/receipts": {
       "post": {
         "description": "The photo never leaves the phone, and the text is never stored. Whatever could not be told is\n`null`, and a receipt with neither a total nor a date is `unreadable`. The same text sent again is\nthe same receipt: when no answer came, or a 503 did, send the same body again.",
@@ -19548,6 +20389,410 @@
         ],
         "x-permission": "markets:read",
         "x-plan-feature": "none"
+      }
+    },
+    "/api/v1/watchlists": {
+      "get": {
+        "description": "Every list in one answer, 10 at most and so with no cursor, in the order they were made; each\nnames its instruments by id, and `instruments` holds each of them once, in the shape of Mercados'\nlist. A delisted one stays, with `delistedAt`, until the person takes it out.\nWithout Pro a person still reads and deletes their lists, and neither makes nor changes one.",
+        "operationId": "list_watchlists",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Watchlists"
+                }
+              }
+            },
+            "description": "The lists"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "The person's lists, with the prices of what they hold.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED"
+        ],
+        "x-permission": "markets:read",
+        "x-plan-feature": "none"
+      },
+      "post": {
+        "description": "One sent again under its `id` is made once: when no answer came, or a 503 did, send the same body\nagain. A person has at most 10 lists, each of at most 50 instruments; two may have the same name.",
+        "operationId": "create_watchlist",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWatchlist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Watchlist"
+                }
+              }
+            },
+            "description": "An earlier try had made it: the list as it is now, and nothing changed"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Watchlist"
+                }
+              }
+            },
+            "description": "The list made"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`INSTRUMENT_NOT_FOUND`: an instrument named does not exist"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`WATCHLIST_LIMIT_REACHED`: the person has 10 lists, or deleted too many records of late; `RECORD_ID_TAKEN`: the `id` is of another record; `RECORD_DELETED`: the person deleted the record of that `id`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, more than 50 instruments or one twice included, or a new `id` was made over 90 days ago or over a day ahead"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Makes a list of instruments.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "RATE_LIMITED",
+          "RECORD_DELETED",
+          "RECORD_ID_TAKEN",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED",
+          "WATCHLIST_LIMIT_REACHED"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "STOCK_TRACKER"
+      }
+    },
+    "/api/v1/watchlists/{watchlistId}": {
+      "delete": {
+        "description": "Its `id` stays spent: a try to make it that arrives late answers `RECORD_DELETED`.",
+        "operationId": "delete_watchlist",
+        "parameters": [
+          {
+            "description": "The list's id",
+            "in": "path",
+            "name": "watchlistId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_NoData"
+                }
+              }
+            },
+            "description": "The list is deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`WATCHLIST_NOT_FOUND`: the person has no list of that id"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Deletes a list.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "WATCHLIST_NOT_FOUND"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "none"
+      },
+      "put": {
+        "operationId": "edit_watchlist",
+        "parameters": [
+          {
+            "description": "The list's id",
+            "in": "path",
+            "name": "watchlistId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchlistUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope_Watchlist"
+                }
+              }
+            },
+            "description": "The list as it is now"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The access token is missing, not valid or expired"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user's role or plan does not allow this"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`WATCHLIST_NOT_FOUND`: the person has no list of that id; `INSTRUMENT_NOT_FOUND`: an instrument named does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`VALIDATION_FAILED`: a field is missing or breaks its rule, more than 50 instruments or one twice included"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The user sent too many requests; `Retry-After` says when to try again"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`MARKETS_UNAVAILABLE`: try again later"
+          }
+        },
+        "summary": "Changes a list whole: its name, its instruments and their order.",
+        "tags": [
+          "markets"
+        ],
+        "x-error-codes": [
+          "INSTRUMENT_NOT_FOUND",
+          "MARKETS_UNAVAILABLE",
+          "PERMISSION_DENIED",
+          "PLAN_REQUIRED",
+          "RATE_LIMITED",
+          "TOKEN_EXPIRED",
+          "UNAUTHENTICATED",
+          "VALIDATION_FAILED",
+          "WATCHLIST_NOT_FOUND"
+        ],
+        "x-permission": "markets:write",
+        "x-plan-feature": "STOCK_TRACKER"
       }
     }
   },

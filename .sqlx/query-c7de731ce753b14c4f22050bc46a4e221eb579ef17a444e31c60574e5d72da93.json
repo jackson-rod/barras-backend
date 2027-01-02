@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH old AS (\n                 SELECT id FROM barras.push_tickets WHERE sent_at <= $1\n                 FOR UPDATE SKIP LOCKED\n             )\n             DELETE FROM barras.push_tickets t USING old WHERE t.id = old.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7de731ce753b14c4f22050bc46a4e221eb579ef17a444e31c60574e5d72da93"
+}

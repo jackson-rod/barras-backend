@@ -17,19 +17,20 @@ use time::OffsetDateTime;
 /// test of Home (here with the 200 investments a person ever makes, not 50, and the 5,000 movements
 /// each may hold, every one naming an account, 400 days of snapshots in three classes and four
 /// currencies), three identities, the consent, settings and a financial profile, the four switches
-/// of its notifications, 50 favourites, the 200 accounts and the 200 categories a person ever
+/// of its notifications, 50 favourites, 10 lists of 50 instruments, 200 price alerts, the 200 accounts and the 200 categories a person ever
 /// makes, the 428 budgets those allow (for the month and for the week, one on all expenses, one on
 /// each of the 13 categories everyone has and one on each of the 200), 100,000 transactions spread
 /// over the accounts and the categories, half in categories of their own, the 50 repetitions they may
 /// have, 100,000 transfers between the accounts, the 1,000 goals they ever make and the 10,000
-/// contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each with a push token and a month of
-/// rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
+/// contributions they may keep, one in ten in an investment, 5 passkeys, and 50 sessions, each with
+/// a push token, 200 notifications whose receipt is still to be read, one for each alert, and a month
+/// of rotations every 15 minutes: 3,000 refresh tokens, each replaced by the next; and the claim of
 /// the id of every record they made: 1,200,000 movements, transactions and transfers, 200 accounts,
-/// 200 investments, 1,000 goals and 10,000 contributions; and those of the 100,000 records they may
+/// 200 investments, 1,000 goals, 10,000 contributions, 10 lists and 200 price alerts; and those of the 100,000 records they may
 /// have deleted in 91 days; and the 100,000 drafts they may keep, 100 of them open, in their
 /// accounts and categories, and each other the one of a transaction, whose deletion looks for it.
 /// Last, their deletion, warned and due a day ago.
-const LARGEST: [&str; 26] = [
+const LARGEST: [&str; 30] = [
     "INSERT INTO barras.users (id, email, role, created_at) \
      VALUES ($1, 'largest@example.com', 'trader', now() - interval '1 year')",
     "INSERT INTO barras.user_identities (provider, subject, user_id, email, created_at) \
@@ -128,6 +129,21 @@ const LARGEST: [&str; 26] = [
      SELECT $1, kind, false FROM unnest(ARRAY['price_alerts', 'trends', 'news', 'goals']) AS kind",
     "INSERT INTO barras.favorites (user_id, instrument_id, created_at) \
      SELECT $1, id, now() FROM barras.instruments ORDER BY id LIMIT 50",
+    "INSERT INTO barras.watchlists (id, user_id, name, created_at, updated_at) \
+     SELECT uuidv7(), $1, 'Lista ' || n, now(), now() FROM generate_series(1, 10) AS n",
+    "INSERT INTO barras.watchlist_items (watchlist_id, position, instrument_id) \
+     SELECT list.id, instrument.position, instrument.id \
+     FROM barras.watchlists AS list \
+          CROSS JOIN (SELECT id, row_number() OVER (ORDER BY id) AS position \
+                      FROM barras.instruments ORDER BY id LIMIT 50) AS instrument \
+     WHERE list.user_id = $1",
+    "INSERT INTO barras.price_alerts \
+         (id, user_id, instrument_id, price, direction, state, turned_on_at, fired_at, created_at, \
+          updated_at) \
+     SELECT uuidv7(), $1, '01a295e5-e000-7000-8000-0000000a0001', n, 'above', \
+            CASE WHEN n > 50 THEN 'fired' ELSE 'waiting' END, now(), \
+            CASE WHEN n > 50 THEN now() END, now(), now() \
+     FROM generate_series(1, 200) AS n",
     "INSERT INTO barras.passkeys (id, user_id, credential_id, record, created_at) \
      SELECT uuidv7(), $1, sha256(convert_to('passkey ' || n, 'UTF8')), '{}', now() \
      FROM generate_series(1, 5) AS n",
@@ -137,6 +153,9 @@ const LARGEST: [&str; 26] = [
     "INSERT INTO barras.device_tokens (session_id, user_id, token, updated_at) \
      SELECT id, $1, 'ExponentPushToken[' || id || ']', now() \
      FROM barras.sessions WHERE user_id = $1",
+    "INSERT INTO barras.push_tickets (id, session_id, sent_at) \
+     SELECT id || ' ' || n, id, now() FROM barras.sessions, generate_series(1, 200) AS n \
+     WHERE user_id = $1",
     // Each token is replaced by the next of its session, the last by none, as a refresh writes
     // them: a chain never leaves its session, so that the cascade deletes it whole.
     "INSERT INTO barras.refresh_tokens (sha256, session_id, created_at, replaced_at, replaced_by) \
@@ -155,6 +174,8 @@ const LARGEST: [&str; 26] = [
          UNION ALL SELECT id, 'investment' FROM barras.investments WHERE user_id = $1 \
          UNION ALL SELECT id, 'goal' FROM barras.goals WHERE user_id = $1 \
          UNION ALL SELECT id, 'contribution' FROM barras.goal_contributions WHERE user_id = $1 \
+         UNION ALL SELECT id, 'watchlist' FROM barras.watchlists WHERE user_id = $1 \
+         UNION ALL SELECT id, 'price_alert' FROM barras.price_alerts WHERE user_id = $1 \
      ) AS record (id, kind)",
     "INSERT INTO barras.record_claims (id, user_id, kind, deleted_at) \
      SELECT uuidv7(), $1, 'transaction', now() - n * interval '1 minute' \
@@ -197,7 +218,7 @@ const OTHERS: &str = "WITH other AS ( \
      SELECT uuidv7(), id, now(), now() FROM other";
 
 /// How many rows each table of the deletion's path holds, of everyone.
-const ROWS: [&str; 24] = [
+const ROWS: [&str; 28] = [
     "SELECT count(*) FROM barras.users",
     "SELECT count(*) FROM barras.user_identities",
     "SELECT count(*) FROM barras.sessions",
@@ -212,6 +233,7 @@ const ROWS: [&str; 24] = [
     "SELECT count(*) FROM barras.capital_snapshots",
     "SELECT count(*) FROM barras.notification_preferences",
     "SELECT count(*) FROM barras.device_tokens",
+    "SELECT count(*) FROM barras.push_tickets",
     "SELECT count(*) FROM barras.favorites",
     "SELECT count(*) FROM barras.categories",
     "SELECT count(*) FROM barras.budgets",
@@ -222,6 +244,9 @@ const ROWS: [&str; 24] = [
     "SELECT count(*) FROM barras.transaction_drafts",
     "SELECT count(*) FROM barras.goals",
     "SELECT count(*) FROM barras.goal_contributions",
+    "SELECT count(*) FROM barras.watchlists",
+    "SELECT count(*) FROM barras.watchlist_items",
+    "SELECT count(*) FROM barras.price_alerts",
 ];
 
 async fn rows(connection: &mut PgConnection) -> Vec<i64> {
@@ -269,8 +294,9 @@ async fn the_largest_person_is_purged_whole_within_10_seconds() {
     assert_eq!(
         before,
         [
-            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50, 50,
-            200, 428, 100_000, 50, 100_000, 1_311_400, 100_000, 1_000, 10_000
+            10_001, 3, 10_050, 150_000, 1, 5, 1, 1, 10_200, 10_200, 1_000_000, 4_800, 4, 50,
+            10_000, 50, 200, 428, 100_000, 50, 100_000, 1_311_610, 100_000, 1_000, 10_000, 10, 500,
+            200
         ]
     );
     let pools = Pools::new("barras-ingest", &url, &url, NonZeroU32::new(2).unwrap());
@@ -300,7 +326,7 @@ async fn the_largest_person_is_purged_whole_within_10_seconds() {
         after,
         [
             10_000, 0, 10_000, 0, 0, 0, 0, 0, 10_000, 10_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0
+            0, 0, 0, 0, 0, 0
         ]
     );
 }

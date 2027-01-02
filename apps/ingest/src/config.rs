@@ -31,12 +31,14 @@ const INGEST_BANK_RATES_URL: &str = "INGEST_BANK_RATES_URL";
 const INGEST_REVENUECAT_PROJECT: &str = "INGEST_REVENUECAT_PROJECT";
 const INGEST_REVENUECAT_SECRET_KEY: &str = "INGEST_REVENUECAT_SECRET_KEY";
 const INGEST_REVENUECAT_TEST_PURCHASES: &str = "INGEST_REVENUECAT_TEST_PURCHASES";
+pub(crate) const INGEST_EXPO_PUSH_URL: &str = "INGEST_EXPO_PUSH_URL";
+pub(crate) const INGEST_EXPO_ACCESS_TOKEN: &str = "INGEST_EXPO_ACCESS_TOKEN";
 
 /// What production's test purchases, refused for counting, are expected to be.
 const NOT_IN_PRODUCTION: &str =
     "ignored in production, where a purchase that costs nothing gives nothing";
 
-/// Every setting of the binary. Each one but `billing` is required: a default in code would be a second
+/// Every setting of the binary. Each one but `billing` and `push` is required: a default in code would be a second
 /// place where the configuration lives. Its `Debug` shows no URL, since it holds a password.
 #[derive(Debug)]
 pub struct IngestConfig {
@@ -77,6 +79,9 @@ pub struct IngestConfig {
     pub billing: Option<BillingConfig>,
     /// Whether the stores' test purchases give Pro, as `barras-api` has it.
     pub test_purchases: TestPurchasesValue,
+    /// Expo's push service, which `check_price_alerts` sends through and `read_push_receipts` asks;
+    /// with none, neither runs (BAR-57 plan R12).
+    pub push: Option<PushConfig>,
 }
 
 impl IngestConfig {
@@ -84,12 +89,17 @@ impl IngestConfig {
     /// not run.
     pub const BILLING: [&str; 2] = [INGEST_REVENUECAT_PROJECT, INGEST_REVENUECAT_SECRET_KEY];
 
-    /// The variables an environment may leave out: those of billing, and whether test purchases
-    /// count, which they do not unless it says so.
-    pub const OPTIONAL: [&str; 3] = [
+    /// The variables of Expo's push service, both or none too: without them nothing is sent.
+    pub const PUSH: [&str; 2] = [INGEST_EXPO_PUSH_URL, INGEST_EXPO_ACCESS_TOKEN];
+
+    /// The variables an environment may leave out: those of billing, whether test purchases count,
+    /// which they do not unless it says so, and those of the push service.
+    pub const OPTIONAL: [&str; 5] = [
         INGEST_REVENUECAT_PROJECT,
         INGEST_REVENUECAT_SECRET_KEY,
         INGEST_REVENUECAT_TEST_PURCHASES,
+        INGEST_EXPO_PUSH_URL,
+        INGEST_EXPO_ACCESS_TOKEN,
     ];
 
     /// Every variable the configuration reads, in the order it reads them.
@@ -113,6 +123,8 @@ impl IngestConfig {
         INGEST_REVENUECAT_PROJECT,
         INGEST_REVENUECAT_SECRET_KEY,
         INGEST_REVENUECAT_TEST_PURCHASES,
+        INGEST_EXPO_PUSH_URL,
+        INGEST_EXPO_ACCESS_TOKEN,
     ];
 
     /// The configuration `env` holds, or every variable that is missing or not valid, at once.
@@ -133,8 +145,9 @@ impl IngestConfig {
         let el_espectador_url = env.required(INGEST_EL_ESPECTADOR_URL);
         let oecd_url = env.required(INGEST_OECD_URL);
         let bank_rates_url = env.required(INGEST_BANK_RATES_URL);
-        let billing = billing(&mut env);
+        let billing = both_or_neither(&mut env, Self::BILLING);
         let test_purchases = test_purchases(&mut env, app_env);
+        let push = both_or_neither(&mut env, Self::PUSH);
         let config = (|| {
             Some(Self {
                 env: app_env?,
@@ -153,26 +166,29 @@ impl IngestConfig {
                 el_espectador_url: el_espectador_url?,
                 oecd_url: oecd_url?,
                 bank_rates_url: bank_rates_url?,
-                billing: billing?,
+                billing: billing?.map(|(project, secret_key)| BillingConfig {
+                    project,
+                    secret_key,
+                }),
                 test_purchases: test_purchases?,
+                push: push?.map(|(url, access_token)| PushConfig { url, access_token }),
             })
         })();
         env.finish(config)
     }
 }
 
-/// RevenueCat's settings, or none when neither is set; `None` when only one is, the other named as
-/// missing.
-fn billing(env: &mut Environment) -> Option<Option<BillingConfig>> {
-    if !env.any_is_set(&IngestConfig::BILLING) {
+/// The values of two variables that go together, or none when neither is set; `None` when only one
+/// is, or one is refused, which `env` has named.
+fn both_or_neither<A: FromEnvValue, B: FromEnvValue>(
+    env: &mut Environment,
+    names: [&'static str; 2],
+) -> Option<Option<(A, B)>> {
+    if !env.any_is_set(&names) {
         return Some(None);
     }
-    let project = env.required(INGEST_REVENUECAT_PROJECT);
-    let secret_key = env.required(INGEST_REVENUECAT_SECRET_KEY);
-    Some(Some(BillingConfig {
-        project: project?,
-        secret_key: secret_key?,
-    }))
+    let (first, second) = (env.required(names[0]), env.required(names[1]));
+    Some(Some((first?, second?)))
 }
 
 /// Whether test purchases count: not unless the environment says so, and never in production. While
@@ -195,6 +211,15 @@ pub struct BillingConfig {
     pub project: RevenueCatProjectValue,
     /// Reads what a customer bought, and deletes customers.
     pub secret_key: Secret<ServiceSecret>,
+}
+
+/// What the jobs need of Expo's push service, whole.
+#[derive(Debug)]
+pub struct PushConfig {
+    /// Where the notifications are sent, and their receipts asked for.
+    pub url: SourceUrlValue,
+    /// The access token of Expo's robot user.
+    pub access_token: Secret<String>,
 }
 
 /// The project of RevenueCat, read from a variable as the providers adapter's rule accepts it. It is
@@ -461,6 +486,7 @@ mod tests {
     /// What the tests keep secret; no output may show it.
     const PASSWORD: &str = "hunter2-secret";
     const REVENUECAT_KEY: &str = "sk_hunter3_of_a_test";
+    const EXPO_TOKEN: &str = "hunter4-robot-token";
 
     const EL_ESPECTADOR: &str =
         "https://www.elespectador.com/arc/outboundfeeds/discover/category/economia/";
@@ -582,6 +608,36 @@ mod tests {
     }
 
     #[test]
+    fn expo_s_url_and_token_go_together_and_an_empty_one_counts_as_missing() {
+        let both = [
+            (
+                "INGEST_EXPO_PUSH_URL",
+                "https://exp.host/--/api/v2/push/send",
+            ),
+            ("INGEST_EXPO_ACCESS_TOKEN", EXPO_TOKEN),
+        ];
+        let read = |changed: &[_]| IngestConfig::from_env(environment(changed));
+
+        let config = read(&both).unwrap();
+        assert!(!format!("{config:?}").contains(EXPO_TOKEN), "{config:?}");
+        let push = config.push.unwrap();
+        assert_eq!(push.url.get().url().as_str(), both[0].1);
+        assert_eq!(push.access_token.expose(), EXPO_TOKEN);
+
+        assert!(read(&[]).unwrap().push.is_none());
+        assert!(
+            read(&both.map(|(name, _)| (name, "")))
+                .unwrap()
+                .push
+                .is_none()
+        );
+        for (set, missing) in [(0, 1), (1, 0)] {
+            let error = read(&[both[set], (both[missing].0, "")]).unwrap_err();
+            assert_eq!(summary(&error), [(both[missing].0, ProblemKind::Missing)]);
+        }
+    }
+
+    #[test]
     fn a_secret_of_revenuecat_with_white_space_around_it_or_too_short_is_refused_by_its_name() {
         for name in ["INGEST_REVENUECAT_SECRET_KEY"] {
             for value in [
@@ -676,6 +732,8 @@ mod tests {
                 "INGEST_REVENUECAT_PROJECT",
                 "INGEST_REVENUECAT_SECRET_KEY",
                 "INGEST_REVENUECAT_TEST_PURCHASES",
+                "INGEST_EXPO_PUSH_URL",
+                "INGEST_EXPO_ACCESS_TOKEN",
             ]
         );
     }

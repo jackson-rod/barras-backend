@@ -1,6 +1,6 @@
 //! Markets' ports as `barras-api` wires them (BAR-33 plan S5): Postgres keeps the catalog of
 //! instruments, read on the read pool, and with it the prices and the trends `barras-ingest` writes,
-//! and, on the primary, each person's favourites. Whom those prices are owed to comes from the
+//! and, on the primary, each person's favourites, lists and price alerts. Whom those prices are owed to comes from the
 //! provider that brings them (BAR-36 plan, task 1). An instrument's headlines are news' (BAR-37
 //! plan R7).
 
@@ -10,32 +10,38 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use barras_adapter_http::MarketsUseCases;
+use barras_adapter_http::{MarketsUseCases, TrackerUseCases};
 use barras_adapter_postgres::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
-    MarketsMarketRepository, MarketsQuoteRepository, MarketsTrendRepository, Pools,
+    MarketsMarketRepository, MarketsPriceAlertRepository, MarketsQuoteRepository,
+    MarketsTrendRepository, MarketsWatchlistRepository, Pools,
 };
 use barras_adapter_providers::BITSTAMP_ATTRIBUTION;
 use barras_kernel::{Clock, InstrumentId, Page, PageLimit, SystemClock, UserId};
 use barras_markets::application::{
-    GetBars, GetInstrument, GetMarket, GetPrices, GetTrendHistory, ListFavorites, ListInstruments,
-    ListMarkets, ListPopular, ListTrends, StarInstrument, UnstarInstrument,
+    CreatePriceAlert, CreateWatchlist, DeletePriceAlert, DeleteWatchlist, EditPriceAlert,
+    EditWatchlist, GetBars, GetInstrument, GetMarket, GetPrices, GetTrendHistory, ListFavorites,
+    ListInstruments, ListMarkets, ListPopular, ListPriceAlerts, ListTrends, ListWatchlists,
+    StarInstrument, UnstarInstrument,
 };
 use barras_markets::domain::alias::InstrumentAlias;
 use barras_markets::domain::bar::{BarSeries, InstrumentBar, InstrumentClose};
 use barras_markets::domain::bar_interval::BarInterval;
+use barras_markets::domain::claim::{Attempt, Made};
 use barras_markets::domain::errors::MarketsError;
 use barras_markets::domain::instrument::{Instrument, InstrumentFilter, SourcedInstrument};
 use barras_markets::domain::market_headline::MarketHeadline;
 use barras_markets::domain::market_listing::{Attribution, MarketListing, SourceAttributions};
 use barras_markets::domain::market_quote::{InstrumentPrices, MarketQuote};
+use barras_markets::domain::price_alert::{AlertLevel, NewPriceAlert, PriceAlert, PriceAlertId};
 use barras_markets::domain::trend::{
     TrendActivity, TrendListing, TrendRanking, TrendingInstrument,
 };
 use barras_markets::domain::trend_history::TrendPoint;
+use barras_markets::domain::watchlist::{WatchedMarkets, Watchlist, WatchlistDetails, WatchlistId};
 use barras_markets::ports::{
-    BarStore, FavoriteStore, InstrumentStore, LatestHeadlines, MarketStore, QuoteStore,
-    StoredCoverage, TrendStore,
+    BarStore, FavoriteStore, InstrumentStore, LatestHeadlines, MarketStore, PriceAlertStore,
+    QuoteStore, StoredCoverage, TrendStore, WatchlistStore,
 };
 use time::{Date, OffsetDateTime};
 
@@ -53,13 +59,15 @@ pub struct MarketsPorts {
     quotes: Arc<dyn QuoteStore>,
     trends: Arc<dyn TrendStore>,
     favorites: Arc<dyn FavoriteStore>,
+    watchlists: Arc<dyn WatchlistStore>,
+    alerts: Arc<dyn PriceAlertStore>,
     headlines: Arc<dyn LatestHeadlines>,
     clock: Arc<dyn Clock>,
 }
 
 impl MarketsPorts {
-    /// The catalog, its prices and the trends on the read pool of `pools`, the favourites on its
-    /// primary, and the headlines those of `news`, at the time `clock` gives: identity's own, in
+    /// The catalog, its prices and the trends on the read pool of `pools`, the favourites, the lists
+    /// and the price alerts on its primary, and the headlines those of `news`, at the time `clock` gives: identity's own, in
     /// the binary. Nothing connects until one is used.
     pub fn wire(pools: &Pools, clock: Arc<dyn Clock>, news: &NewsPorts) -> Self {
         Self {
@@ -69,6 +77,8 @@ impl MarketsPorts {
             quotes: Arc::new(MarketsQuoteRepository::new(pools)),
             trends: Arc::new(MarketsTrendRepository::new(pools)),
             favorites: Arc::new(MarketsFavoriteRepository::new(pools)),
+            watchlists: Arc::new(MarketsWatchlistRepository::new(pools)),
+            alerts: Arc::new(MarketsPriceAlertRepository::new(pools)),
             headlines: Arc::new(NewestHeadlines(news.list_headlines())),
             clock,
         }
@@ -84,6 +94,8 @@ impl MarketsPorts {
             quotes: Arc::new(Unwired),
             trends: Arc::new(Unwired),
             favorites: Arc::new(Unwired),
+            watchlists: Arc::new(Unwired),
+            alerts: Arc::new(Unwired),
             headlines: Arc::new(Unwired),
             clock: Arc::new(SystemClock),
         }
@@ -133,6 +145,45 @@ impl MarketsPorts {
             },
             unstar_instrument: UnstarInstrument {
                 favorites: Arc::clone(&self.favorites),
+            },
+        }
+    }
+
+    /// The use cases of the routes of the lists and the price alerts, on these ports.
+    pub(crate) fn tracker_use_cases(&self) -> TrackerUseCases {
+        TrackerUseCases {
+            list_watchlists: ListWatchlists {
+                watchlists: Arc::clone(&self.watchlists),
+                attributions: attributions(),
+            },
+            create_watchlist: CreateWatchlist {
+                watchlists: Arc::clone(&self.watchlists),
+                clock: Arc::clone(&self.clock),
+            },
+            edit_watchlist: EditWatchlist {
+                watchlists: Arc::clone(&self.watchlists),
+                clock: Arc::clone(&self.clock),
+            },
+            delete_watchlist: DeleteWatchlist {
+                watchlists: Arc::clone(&self.watchlists),
+                clock: Arc::clone(&self.clock),
+            },
+            list_price_alerts: ListPriceAlerts {
+                alerts: Arc::clone(&self.alerts),
+            },
+            create_price_alert: CreatePriceAlert {
+                alerts: Arc::clone(&self.alerts),
+                markets: Arc::clone(&self.markets),
+                clock: Arc::clone(&self.clock),
+            },
+            edit_price_alert: EditPriceAlert {
+                alerts: Arc::clone(&self.alerts),
+                markets: Arc::clone(&self.markets),
+                clock: Arc::clone(&self.clock),
+            },
+            delete_price_alert: DeletePriceAlert {
+                alerts: Arc::clone(&self.alerts),
+                clock: Arc::clone(&self.clock),
             },
         }
     }
@@ -366,14 +417,93 @@ impl FavoriteStore for Unwired {
     }
 }
 
+#[async_trait]
+impl WatchlistStore for Unwired {
+    async fn list(&self, _user: UserId) -> Result<WatchedMarkets, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn create(
+        &self,
+        _user: UserId,
+        _attempt: Attempt<WatchlistId, WatchlistDetails>,
+        _at: OffsetDateTime,
+    ) -> Result<Made<Watchlist>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn edit(
+        &self,
+        _user: UserId,
+        _list: Watchlist,
+        _at: OffsetDateTime,
+    ) -> Result<Watchlist, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn delete(
+        &self,
+        _user: UserId,
+        _id: WatchlistId,
+        _at: OffsetDateTime,
+    ) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+}
+
+#[async_trait]
+impl PriceAlertStore for Unwired {
+    async fn list(&self, _user: UserId) -> Result<Vec<PriceAlert>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn find(&self, _user: UserId, _id: PriceAlertId) -> Result<PriceAlert, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn create(
+        &self,
+        _user: UserId,
+        _attempt: Attempt<PriceAlertId, NewPriceAlert>,
+        _at: OffsetDateTime,
+    ) -> Result<Made<PriceAlert>, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn turn_on(
+        &self,
+        _user: UserId,
+        _id: PriceAlertId,
+        _level: AlertLevel,
+        _at: OffsetDateTime,
+    ) -> Result<PriceAlert, MarketsError> {
+        Err(unavailable())
+    }
+
+    async fn delete(
+        &self,
+        _user: UserId,
+        _id: PriceAlertId,
+        _at: OffsetDateTime,
+    ) -> Result<(), MarketsError> {
+        Err(unavailable())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use barras_kernel::AppError;
     use barras_kernel::Entitlements;
-    use barras_markets::application::{GetBarsInput, GetPricesInput, ListInstrumentsInput};
+    use barras_markets::application::{
+        CreatePriceAlertInput, CreateWatchlistInput, EditPriceAlertInput, EditWatchlistInput,
+        GetBarsInput, GetPricesInput, ListInstrumentsInput,
+    };
     use barras_markets::domain::bar_range::BarRange;
     use barras_markets::domain::chart::Chart;
+    use barras_markets::domain::market_number::MarketPrice;
+    use barras_markets::domain::price_alert::{AlertDirection, PriceAsked};
     use barras_markets::domain::trend_history::TrendRange;
+    use barras_markets::domain::watchlist::{WatchedInstruments, WatchlistName};
 
     use super::*;
 
@@ -477,5 +607,65 @@ mod tests {
         assert_eq!(unstarred.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(headlines.unwrap_err().code(), MarketsError::UNAVAILABLE);
         assert_eq!(is_starred.unwrap_err().code(), MarketsError::UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn every_offline_use_case_of_the_tracker_answers_unavailable() {
+        let use_cases = MarketsPorts::offline().tracker_use_cases();
+        let (user, now) = (UserId::generate(), OffsetDateTime::UNIX_EPOCH);
+        let details = || WatchlistDetails {
+            name: WatchlistName::parse("Cripto").unwrap(),
+            instruments: WatchedInstruments::new(Vec::new()).unwrap(),
+        };
+        let (list, alert) = (WatchlistId::generate(), PriceAlertId::generate());
+        let price = MarketPrice::parse("1").unwrap();
+        let level = AlertLevel {
+            price,
+            direction: AlertDirection::Above,
+        };
+
+        let listed = use_cases.list_watchlists.execute(user).await;
+        let made = CreateWatchlistInput {
+            user,
+            id: list,
+            details: details(),
+        };
+        let made = use_cases.create_watchlist.execute(made).await;
+        let edited = EditWatchlistInput {
+            user,
+            id: list,
+            details: details(),
+        };
+        let edited = use_cases.edit_watchlist.execute(edited).await;
+        let deleted = use_cases.delete_watchlist.execute(user, list).await;
+        let alerts = use_cases.list_price_alerts.execute(user).await;
+        let asked = CreatePriceAlertInput {
+            user,
+            id: alert,
+            asked: PriceAsked {
+                instrument: InstrumentId::generate(),
+                price,
+            },
+        };
+        let asked = use_cases.create_price_alert.execute(asked).await;
+        let changed = EditPriceAlertInput {
+            user,
+            id: alert,
+            price,
+        };
+        let changed = use_cases.edit_price_alert.execute(changed).await;
+        // An edit reads the alert first, so this one is asked here straight.
+        let on = Unwired.turn_on(user, alert, level, now).await;
+        let gone = use_cases.delete_price_alert.execute(user, alert).await;
+
+        assert_eq!(listed.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(made.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(edited.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(deleted.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(alerts.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(asked.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(changed.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(on.unwrap_err().code(), MarketsError::UNAVAILABLE);
+        assert_eq!(gone.unwrap_err().code(), MarketsError::UNAVAILABLE);
     }
 }

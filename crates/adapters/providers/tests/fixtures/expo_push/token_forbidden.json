@@ -1,0 +1,26 @@
+{
+  "origin": "Written by hand on 2027-01-01: a message whose access token may not send, which Expo's service was not seen to answer. The token is made up.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/send",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": [
+          {
+            "to": "ExponentPushToken[test-device-1]",
+            "title": "Barras",
+            "body": "Tu resumen de la semana está listo."
+          }
+        ]
+      },
+      "response": {
+        "status": 403
+      }
+    }
+  ]
+}

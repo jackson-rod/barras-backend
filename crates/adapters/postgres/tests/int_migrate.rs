@@ -79,6 +79,13 @@ async fn every_migration_of_the_repository_is_applied_and_named() {
             .await
             .unwrap();
     assert_eq!(schemas, 1);
+    // One added NOT VALID, so that it holds no lock for long, is validated by a later migration.
+    let not_validated: Vec<String> =
+        sqlx::query_scalar("SELECT conname::text FROM pg_constraint WHERE NOT convalidated")
+            .fetch_all(&mut connect(&container).await)
+            .await
+            .unwrap();
+    assert_eq!(not_validated, [] as [String; 0]);
 }
 
 #[tokio::test]

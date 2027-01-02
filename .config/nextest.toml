@@ -6,8 +6,8 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# It times the deletion of the largest person against a limit of 10 seconds: beside other tests it
-# would time them too, so it runs alone.
+# They time the deletion of the largest person and the reading of 100,000 price alerts against a limit:
+# beside other tests they would time them too, so each runs alone.
 [[profile.default.overrides]]
-filter = "binary(int_purge_size)"
+filter = "binary(int_purge_size) + binary(int_reached_alerts_size)"
 threads-required = "num-test-threads"

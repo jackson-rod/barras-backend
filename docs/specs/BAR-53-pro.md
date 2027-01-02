@@ -96,12 +96,13 @@ The webhook is no route of the app, so it stays out of `openapi.json` and enters
 
 - A person on Pro makes up to 10 lists, each with a name of 1 to 40 characters and up to 50 instruments in the order they choose. The favourites stay as they are, for everybody.
 - A list is a record made once, under the id the app gives it (ADR-0056).
+- Whoever loses Pro still reads and deletes their lists and their alerts, and makes or changes none: it is their data. An alert that waits tells them nothing until they are on Pro again (the owner, 2027-01-02).
 
 ### 3.11 Price alerts
 
 - An alert says: tell me when this instrument reaches this price. The person gives the price; whether it is reached by rising or by falling follows from the price of that moment, and the answer says which.
 - **It fires once and rests.** The person turns it on again if they want. So a price that swings around the figure sends one notice and not twenty.
-- At most 50 alerts waiting for each person. One already reached when it is made is refused: `ALERT_ALREADY_REACHED`.
+- At most 50 alerts waiting for each person, and 200 kept in all, those that fired included (the owner, 2027-01-02). One already reached when it is made is refused: `ALERT_ALREADY_REACHED`.
 - **Only what has a live price can have one:** the 40 cryptos today. A Colombian share answers `ALERT_NOT_AVAILABLE` until there is a licensed source.
 - A job in `barras-ingest`, `check_price_alerts`, looks every minute at the highest and the lowest of each minute that closed. It misses no short peak and forgets nothing after a restart. A notice arrives some 2 minutes after the price, at most.
 - It asks `billing` who is on Pro, and passes over the rest.
@@ -163,8 +164,8 @@ Every route is under `/api/v1` and signed in, the webhook aside.
 | `POST /subscription/sync` | Reads the subscription again, and answers it | no | `BILLING_UNAVAILABLE`, `RATE_LIMITED` |
 | `GET /markets/{instrumentId}/bars` | As today, with `all` and `before` | by range | `PLAN_REQUIRED` |
 | `GET /markets/{instrumentId}/trend-history` | §3.9 | yes | `INSTRUMENT_NOT_FOUND` |
-| `GET`, `POST /watchlists`; `PUT`, `DELETE /watchlists/{id}` | §3.10; the `PUT` takes the name and the instruments, whole | yes | `WATCHLIST_NOT_FOUND`, `WATCHLIST_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, those of ADR-0056 |
-| `GET`, `POST /price-alerts`; `PUT`, `DELETE /price-alerts/{id}` | §3.11; the `PUT` changes the price and turns it on | yes | `ALERT_NOT_FOUND`, `ALERT_LIMIT_REACHED`, `ALERT_ALREADY_REACHED`, `ALERT_NOT_AVAILABLE`, those of ADR-0056 |
+| `GET`, `POST /watchlists`; `PUT`, `DELETE /watchlists/{id}` | §3.10; the `PUT` takes the name and the instruments, whole | `POST`, `PUT` | `WATCHLIST_NOT_FOUND`, `WATCHLIST_LIMIT_REACHED`, `INSTRUMENT_NOT_FOUND`, those of ADR-0056 |
+| `GET`, `POST /price-alerts`; `PUT`, `DELETE /price-alerts/{id}` | §3.11; the `PUT` changes the price and turns it on | `POST`, `PUT` | `ALERT_NOT_FOUND`, `ALERT_LIMIT_REACHED`, `ALERT_ALREADY_REACHED`, `ALERT_NOT_AVAILABLE`, those of ADR-0056 |
 | `GET`, `PUT /assistant/permissions` | The two permissions of §3.14 | no | `ASSISTANT_UNAVAILABLE` |
 | `GET /assistant/conversations`; `GET`, `DELETE /assistant/conversations/{id}` | What was said, to read or delete | no | `CONVERSATION_NOT_FOUND` |
 | `POST /assistant/conversations/{id}/messages` | Asks; the first one makes the conversation | yes | `ASSISTANT_PERMISSION_REQUIRED`, `ASSISTANT_QUOTA_REACHED`, `ASSISTANT_BUSY`, `ASSISTANT_UNAVAILABLE`, `CONVERSATION_LIMIT_REACHED`, those of ADR-0056 |
@@ -209,7 +210,7 @@ Every route is under `/api/v1` and signed in, the webhook aside.
 - A purchase in the test store of each phone turns a Lite user into Pro without signing in again. **It needs the accounts of Apple, Google and RevenueCat (BAR-13)**: the rest of BAR-54 is built before, against recorded answers.
 - The same notice twice changes nothing, and a forged one is refused.
 - A Pro user reads hourly bars of 2 years ago, and every daily one.
-- An alert fires once, and a Lite user gets `PLAN_REQUIRED`.
+- An alert fires once, and a Lite user who makes one gets `PLAN_REQUIRED`.
 - The test of the chatbot passes whole with the model that is configured.
 
 The order: BAR-54, 56, 57, 58.

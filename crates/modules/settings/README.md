@@ -53,10 +53,10 @@ answers `SETTINGS_UNAVAILABLE` on every route but `GET /api/v1/options`, which r
 
 Each holds its ports as public fields and has one `execute`. Every failure of a store or of the
 account is `SETTINGS_UNAVAILABLE`, and a failure of the push service before it took any request
-`PUSH_UNAVAILABLE`. Each
+`PUSH_UNAVAILABLE`, or `PUSH_REFUSED` when it refused our credentials. Each
 one that writes, but `SetNotification` and `ForgetPushToken`, also holds the kernel's `Clock`,
 reads it once and hands the time to the store; so do `SendNotification` and `PruneDeviceTokens`,
-which read the live sessions at that time.
+which read the live sessions at that time, and `ReadPushReceipts`, which finds the tickets due by it.
 
 - `GetOnboarding`: the progress and the answers of steps 2 to 7, `None` where not answered; step
   2's display currency as stored. Budgets reads it through a bridge, for where a first budget starts
@@ -97,10 +97,16 @@ which read the live sessions at that time.
   `forget_tokens` call. Once the service took the request it answers `Sent`, never an error: a
   deletion that fails is counted in `unregistered_left`, and the next send meets those tokens
   again. The service failing before it took any request, or answering a number of deliveries
-  other than the messages', is `PUSH_UNAVAILABLE`, and nothing is deleted. It checks no plan: the
-  stage that sends a Pro kind checks it. No route reaches it: `barras-ingest notify` calls it, with a fixed test notification
-  (BAR-31 plan S9).
-- `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and answers how many. No
+  other than the messages', is `PUSH_UNAVAILABLE`, and nothing is deleted. It keeps the ticket of
+  each message taken, for its receipt; those it cannot keep are counted in `tickets_left`. It checks no plan: the
+  stage that sends a Pro kind checks it. No route reaches it: `barras-ingest` calls it, for the price
+  alerts reached, and `barras-ingest notify`, with a fixed test notification (BAR-31 plan S9; BAR-57 plan R10).
+- `ReadPushReceipts`: asks for the receipt of each message taken from 15 minutes to 24 hours ago, 1,000
+  at a time, and forgets each ticket whose receipt it read, and those older. It deletes the token of each
+  session whose phone no longer has the app, unless the session kept one since the send. A receipt not
+  ready is asked for by the next run. `barras-ingest`'s job `read_push_receipts` calls it (BAR-57 plan R11).
+- `PruneDeviceTokens`: deletes the tokens of the sessions no longer live, and the tickets of 24 hours ago
+  and more, which nothing else does where Expo is not configured, and answers how many of each. No
   route reaches it: `barras-ingest`'s job `prune_device_tokens` calls it every day (BAR-31 plan
   S10).
 
@@ -125,26 +131,33 @@ which read the live sessions at that time.
   `keep`, in one transaction, deletes the token's row of any other session, then upserts the
   session's, at `now`, writing nothing for a session that is gone or not the person's; `forget`
   removes the session's; `targets`, in one query, the person's choice for a kind, their language
-  and the tokens of their sessions live at `now`; `forget_tokens` deletes, in one statement, the
-  tokens the push service no longer knows; `prune` deletes those of sessions no longer live. A
+  and the tokens of their sessions live at `now`, of the `MOST_PHONES`, 10, used last; `forget_tokens` deletes, in one statement, the
+  tokens the push service no longer knows; `forget_unchanged` deletes those of tickets' sessions, but
+  one kept since the send; `prune` deletes those of sessions no longer live. A
   token is never read back but to send to it, and never logged or quoted in an error.
 - `AccountDetails`: `set`, the name and the phone number, which identity keeps; the composition
   root bridges it to identity's `SetAccountDetails`, and turns any identity error into
   `SETTINGS_UNAVAILABLE`.
 - `PushSender`: `send`, a batch of `PushMessage`s, each a token and its `Notification`, answering
-  one `Delivery` per message, in order. It fails with `PUSH_UNAVAILABLE` alone, when the service
-  cannot be reached or refuses the request whole before it took any; a message it refuses alone is
+  one `Delivery` per message, in order. It fails with `PUSH_REFUSED` when the service refuses our
+  credentials, and with `PUSH_UNAVAILABLE` when it
+  cannot be reached or refuses the request whole otherwise, before it took any; a message it refuses alone is
   a `Delivery`. So is a message it gave no answer for once it had taken an earlier request,
   refused `unanswered`, since a failure would invite a retry that sends twice (BAR-31 plan S3).
+- `PushTicketStore`: `keep`, the tickets of the messages taken; `due`, a page of those sent by a time,
+  the oldest first; `forget`, those whose receipt was read; `prune`, those too old to have one. None waits for a ticket that another
+  transaction holds, as the purge of an account does.
+- `PushReceipts`: `read`, the receipt of each ticket that has one, 1,000 tickets at most. The same
+  adapter as `PushSender`.
 
-The fakes of the five, in memory and each able to fail, are in `src/testing.rs`, behind the
+The fakes of the seven, in memory and each able to fail, are in `src/testing.rs`, behind the
 `testing` feature: `FakeStore`, the two stores on one row per person, which moves the progress
 with `advance` and `complete` as the adapter does and keeps the times its writes were given,
 which `times` answers, and knows every time zone but `UNKNOWN_TIME_ZONE`; `FakeAccountDetails`;
 `FakeDeviceTokens`, whose `kept` answers a session's
 token and `forgotten` the tokens of each `forget_tokens` call; `FakePushSender`, which answers
 each message's `Delivery` as a test told it for the token, `Taken` otherwise, and whose `sends`
-answers the messages of each send; and `Fakes`, which builds the use cases on them and on a
+answers the messages of each send; `FakePushTickets` and `FakePushReceipts`; and `Fakes`, which builds the use cases on them and on a
 `FixedClock` at the Unix epoch.
 
 ## Domain
@@ -187,22 +200,26 @@ answers the messages of each send; and `Fakes`, which builds the use cases on th
 - `Delivery`, the push service's word on one message: `Taken`, `Unregistered`, the token unknown
   to it, or `Refused` with a `PushRefusal`, whose stable code the logs print. `SendOutcome`, what a
   send came to: `KindOff`, `NoToken`, or `Sent` with each message's word counted.
+- `PushTicket`: the service's id of a message it took, the session it went to and when, never the token.
+  `Receipt`, what became of it: `Delivered`, to Apple or Google, which is as far as anyone tells,
+  `Unregistered` or `Refused`.
 
 ## Errors
 
 `SettingsError`, in `src/domain/errors.rs`: `ONBOARDING_NAME_REQUIRED`, a step or the finish before
 the name is saved; `TIME_ZONE_UNKNOWN`, a time zone Postgres does not hold, which the route answers
-as `VALIDATION_FAILED` at `timeZone`; `SETTINGS_UNAVAILABLE`; and `PUSH_UNAVAILABLE`, the push service unreachable or
-refusing the request whole before it took any, which no route answers. A domain type's constructor returns its own
+as `VALIDATION_FAILED` at `timeZone`; `SETTINGS_UNAVAILABLE`; `PUSH_UNAVAILABLE`, the push service unreachable or
+refusing the request whole before it took any; and `PUSH_REFUSED`, its refusing our credentials. No route answers
+these two. A domain type's constructor returns its own
 error, with no code, naming the rule broken and never the input: `CodeError`, `NotListed`,
 `PicksError`, `GoalsError`, `IncomeError`, `FixedExpensesError`, `PlanChoiceError`,
 `ProgressError` and `PushTokenError`.
 
 ## Tables
 
-It owns five ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
+It owns six ([schema](../../../docs/schema/barras-schema.md#settings)). The Postgres adapter's
 `SettingsRepository` and `OnboardingRepository` reach all but `barras.currencies` and
-`barras.device_tokens`; `DeviceTokenRepository` writes `barras.device_tokens` and reads, for a
+`barras.device_tokens` and `barras.push_tickets`, which is `PushTicketRepository`'s; `DeviceTokenRepository` writes `barras.device_tokens` and reads, for a
 notification's targets, `barras.notification_preferences`, `barras.user_settings` and identity's
 `barras.sessions`, which say whose sessions are live, on the read pool; every other query runs on
 the primary pool.
@@ -217,6 +234,9 @@ the primary pool.
   It keeps no time.
 - `barras.device_tokens`: the push token of each session, at most one: the session, which takes
   it along when it is deleted, the person, the token, unique, and when it last changed.
+- `barras.push_tickets`: the messages taken whose receipt is still to be read, forgotten from 24
+  hours after the send on: the
+  service's id, the session, which takes it along when it is deleted, and when it was sent.
 - `barras.currencies`: the currencies a person may pick, which a migration writes and the
   currencies of the two tables reference; no query reads it, and `int_settings` keeps it equal to
   the kernel's `CURRENCIES`.

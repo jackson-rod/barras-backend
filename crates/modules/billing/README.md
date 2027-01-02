@@ -48,6 +48,7 @@ In `apps/ingest/src/subscriptions.rs`, as `barras_ingest`:
 | Use case | What it does |
 | --- | --- |
 | `GetPlan` | The plan of a person and its end, from what is held; it never waits for RevenueCat |
+| `GetPlans` | The plan of each of many people, in one query, for the job that fires the price alerts; one whose subscriptions cannot be read is left out |
 | `GetSubscription` | What a person is told of their subscription, from what is held |
 | `GetCustomer` | The random id by which RevenueCat knows a person, made the first time |
 | `SyncSubscription` | Reads a person at once, at most 20 times an hour and 240 a minute for everybody, and answers their subscription |
@@ -61,7 +62,7 @@ share: it drops the test purchases where they do not count, keeps the rest, and 
 changed. `SyncSubscription` and `HandleNotice` then send the event; the job sends none.
 
 `BillingSwitch::Off`, for a server without billing's configuration, makes `GetCustomer`,
-`SyncSubscription` and `HandleNotice` unavailable. `GetPlan` and `GetSubscription` still answer.
+`SyncSubscription` and `HandleNotice` unavailable. `GetPlan`, `GetPlans` and `GetSubscription` still answer.
 
 A module has no timer. The use cases of a request share 3.5 seconds, measured on the clock, and hand
 each reading the time that is left; `SubscriptionSource` must give up when it has passed.
@@ -70,7 +71,7 @@ each reading the time that is left; `SubscriptionSource` must give up when it ha
 
 | Port | Methods | Role |
 | --- | --- | --- |
-| `SubscriptionStore` | `reading`, `customer`, `keep_customer`, `named`, `keep`, `due`, `postpone` | The customers and the last reading of each |
+| `SubscriptionStore` | `reading`, `readings`, `customer`, `keep_customer`, `named`, `keep`, `due`, `postpone` | The customers and the last reading of each |
 | `NoticeStore` | `is_handled`, `keep`, `prune` | The id and the type of each notice handled |
 | `RemovalStore` | `pending`, `forget` | The random ids to delete at RevenueCat, which the purge of an account leaves |
 | `SubscriptionSource` | `read` | Reads a customer at RevenueCat |

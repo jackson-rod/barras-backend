@@ -10,7 +10,9 @@
 //! sessions ended, `prune_device_tokens` (BAR-31 plan S10), the one that erases the drafts no one
 //! confirmed, `expire_drafts` (BAR-49 plan R7), the one that records what repeats every month,
 //! `record_repetitions` (BAR-115 plan R5), billing's, `renew_subscriptions`,
-//! `remove_billing_customers` and `prune_billing_notices` (BAR-54 plan, task 7), those of the bars, `market_bars` and
+//! `remove_billing_customers` and `prune_billing_notices` (BAR-54 plan, task 7), the one that fires the
+//! price alerts, `check_price_alerts`, and the one that reads the receipts of the notifications,
+//! `read_push_receipts` (BAR-57 plan R6, R11), those of the bars, `market_bars` and
 //! `prune_market_bars`, the one of the trends, `trend_scores` (BAR-38 plan, task 4), the one of the
 //! headlines, `news_el_espectador` (BAR-37 plan, task 5), those of the official figures,
 //! `indicators_oecd`, and of the banks' rates, `bank_rates` (BAR-39 plan, task 4), and the feed of
@@ -18,7 +20,8 @@
 //! [`Dependencies`], as a test hands in its own. The feed and `market_bars` run only while
 //! `INGEST_SOURCES` names `bitstamp`, `news_el_espectador` while it names `el_espectador`, and
 //! `indicators_oecd` while it names `oecd`; `renew_subscriptions` and `remove_billing_customers`
-//! only while RevenueCat is configured.
+//! only while RevenueCat is configured, and `check_price_alerts` and `read_push_receipts` only while
+//! Expo is.
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.
 use workspace_hack as _;
@@ -37,8 +40,10 @@ mod market_log;
 pub mod market_source;
 pub mod news;
 mod notify;
+pub mod price_alerts;
 mod pruning;
 pub mod purge;
+pub mod push_receipts;
 pub mod quote_publisher;
 pub mod rates;
 pub mod repetitions;
@@ -65,12 +70,12 @@ use barras_adapter_postgres::{
     BankRateRepository, CapitalDraftRepository, CapitalRepetitionRepository,
     CapitalSnapshotRepository, DeviceTokenRepository, HeadlineRepository, IngestRuns,
     MarketsBarRepository, MarketsInstrumentRepository, MarketsQuoteRepository,
-    MarketsTrendRepository, ObservationRepository, Pools, RateRepository,
+    MarketsTrendRepository, ObservationRepository, Pools, PushTicketRepository, RateRepository,
 };
 use barras_adapter_providers::{
     BankRatesProvider, BitstampRest, BitstampStream, BuildError, ClientSettings,
-    ElEspectadorProvider, OecdProvider, ProviderMetrics, RevenueCat, SmtpMailer, SmtpSettings,
-    SourceUrl, StreamSettings, UserAgent,
+    ElEspectadorProvider, ExpoPushSender, OecdProvider, ProviderMetrics, RevenueCat, SmtpMailer,
+    SmtpSettings, SourceUrl, StreamSettings, UserAgent,
 };
 use barras_adapter_redis::{Valkey, ValkeyError};
 use barras_bootstrap::{LoggingError, ShutdownSignal, init_logging, install_panic_hook};
@@ -85,8 +90,10 @@ use crate::market_bars::{KeepMarketBars, PruneMarketBars};
 use crate::market_feed::{BitstampMarket, FeedPorts, FeedSettings};
 use crate::market_source::BitstampSource;
 use crate::news::ElEspectadorNews;
+use crate::price_alerts::{CheckAlerts, PUSH_CLIENT};
 use crate::pruning::PruneIngestRuns;
 use crate::purge::PurgeAccounts;
+use crate::push_receipts::ReadReceipts;
 use crate::quote_publisher::ValkeyQuotePublisher;
 use crate::repetitions::RecordRepetitions;
 use crate::snapshots::CapitalSnapshots;
@@ -98,7 +105,7 @@ use crate::trends::TrendScores;
 
 pub use config::{
     ApiUrlValue, BillingConfig, DatabaseUrlValue, EmailFromValue, IngestConfig, MarketDataSource,
-    SmtpUrlValue, SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
+    PushConfig, SmtpUrlValue, SourceUrlValue, SourcesValue, StreamUrlValue, ValkeyUrlValue,
 };
 pub use notify::NotifyConfig;
 
@@ -134,7 +141,7 @@ pub struct Dependencies {
     /// needs none.
     pub valkey: Option<Valkey>,
     /// The jobs the runner runs besides the one that prunes the old runs: in the binary, those of
-    /// the rates, the three of billing, the one of the capital snapshots, the one that warns and deletes accounts, the
+    /// the rates, the three of billing, the two that ask Expo, the one of the capital snapshots, the one that warns and deletes accounts, the
     /// one that deletes the push tokens of the sessions ended, those of the bars, the one of the
     /// trends, the one of the headlines, and those of the official figures and of the banks' rates, which [`run`] wires; a test hands in its own.
     pub jobs: Vec<Arc<dyn Job>>,
@@ -248,7 +255,7 @@ struct Work {
 /// deletes the push tokens of the sessions ended, a session judged live by identity's lifetimes
 /// (BAR-31 plan S4, S10), the one that erases the drafts no one confirmed (BAR-49 plan R7), the one
 /// that records what repeats every month (BAR-115 plan R5), those of billing, of which two need
-/// RevenueCat's configuration (BAR-54 plan, task 7), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
+/// RevenueCat's configuration (BAR-54 plan, task 7), the two that need Expo's (BAR-57 plan R12), those of the bars, the one of the trends (BAR-38 plan, task 4), the one
 /// of the headlines (BAR-37 plan, task 5), and those of the official figures and of the banks' rates
 /// (BAR-39 plan, task 4); and its feed (BAR-34 plan R14). The providers' metrics, the sources' and the mail server's, `smtp`,
 /// are registered here, once, in the app's registry, which refuses a second registration.
@@ -290,6 +297,7 @@ fn binary_work(
             pools,
             SessionLifetimes::STANDARD,
         )),
+        Arc::new(PushTicketRepository::new(pools)),
         Arc::new(SystemClock),
     )));
     jobs.push(Arc::new(ExpireDrafts::new(
@@ -320,6 +328,30 @@ fn binary_work(
             )));
         }
         None => tracing::info!("billing is off: RevenueCat is not configured"),
+    }
+    match &config.push {
+        Some(push) => {
+            let expo = |settings| {
+                ExpoPushSender::new(
+                    push.url.get(),
+                    push.access_token.expose().clone(),
+                    &user_agent,
+                    settings,
+                    &provider_metrics,
+                )
+            };
+            jobs.push(Arc::new(CheckAlerts::new(
+                pools,
+                Arc::new(expo(PUSH_CLIENT)?),
+                Arc::new(SystemClock),
+            )));
+            jobs.push(Arc::new(ReadReceipts::new(
+                pools,
+                Arc::new(expo(ClientSettings::default())?),
+                Arc::new(SystemClock),
+            )));
+        }
+        None => tracing::info!("push notifications are off: Expo is not configured"),
     }
     let trends = Arc::new(MarketsTrendRepository::new(pools));
     let headlines = Arc::new(HeadlineRepository::new(pools));

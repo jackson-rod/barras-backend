@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sent AS (\n                 SELECT given.id, s.id AS session_id, given.sent_at\n                 FROM UNNEST($1::text[], $2::uuid[], $3::timestamptz[])\n                          AS given (id, session_id, sent_at)\n                 JOIN barras.sessions s ON s.id = given.session_id\n                 FOR KEY SHARE OF s SKIP LOCKED\n             )\n             INSERT INTO barras.push_tickets (id, session_id, sent_at)\n             SELECT id, session_id, sent_at FROM sent\n             ON CONFLICT (id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "UuidArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1d84183f18efc22c11407f2e156296f50e4e7ee491102ef4441e866362aaa015"
+}

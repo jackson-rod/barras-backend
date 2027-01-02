@@ -1,5 +1,7 @@
 //! `SubscriptionStore`, the customers and what the last reading of each said.
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use barras_kernel::UserId;
 use time::OffsetDateTime;
@@ -16,6 +18,10 @@ pub trait SubscriptionStore: Send + Sync {
     /// The person's last reading, `None` for somebody never read. It is read from the primary, so
     /// that a refresh right after a purchase sees Pro (BAR-54 plan R2).
     async fn reading(&self, user: UserId) -> Result<Option<Reading>, BillingError>;
+
+    /// The last reading of each of `users` that has one, in one query, whatever their number. One that
+    /// cannot be read is left out, so that it takes nobody else's plan away.
+    async fn readings(&self, users: &[UserId]) -> Result<HashMap<UserId, Reading>, BillingError>;
 
     async fn customer(&self, user: UserId) -> Result<Option<Customer>, BillingError>;
 

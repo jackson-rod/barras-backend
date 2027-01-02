@@ -22,7 +22,8 @@
 //! ([`ObservationRepository`]) and rates of the banks ([`BankRateRepository`]); markets' catalog
 //! of instruments ([`MarketsInstrumentRepository`]), latest quotes ([`MarketsQuoteRepository`]),
 //! bars ([`MarketsBarRepository`]), the reads of Mercados over the three
-//! ([`MarketsMarketRepository`]) and each person's favourites ([`MarketsFavoriteRepository`]); and
+//! ([`MarketsMarketRepository`]), each person's favourites ([`MarketsFavoriteRepository`]),
+//! lists ([`MarketsWatchlistRepository`]) and price alerts ([`MarketsPriceAlertRepository`]); and
 //! news' headlines ([`HeadlineRepository`]).
 //!
 //! Its SQL is checked at compile time against the metadata committed in `.sqlx/`, which `just
@@ -76,14 +77,17 @@ pub use ingest::{
 };
 pub use markets::{
     MarketsBarRepository, MarketsFavoriteRepository, MarketsInstrumentRepository,
-    MarketsMarketRepository, MarketsQuoteRepository, MarketsTrendRepository,
+    MarketsMarketRepository, MarketsPriceAlertRepository, MarketsQuoteRepository,
+    MarketsReachedAlertRepository, MarketsTrendRepository, MarketsWatchlistRepository,
 };
 pub use migrate::{AppliedMigration, MigrateError, MigrationFailure, migrate, migrate_with};
 pub use news::HeadlineRepository;
 pub use pools::Pools;
 pub use reset::{Reset, ResetError, reset};
 pub use seed::{AppliedSeed, ErrorPosition, SeedError, SeedFailure, seed};
-pub use settings::{DeviceTokenRepository, OnboardingRepository, SettingsRepository};
+pub use settings::{
+    DeviceTokenRepository, OnboardingRepository, PushTicketRepository, SettingsRepository,
+};
 pub use unavailable::DatabaseUnavailable;
 
 // Taken for its features, not code; named so that cargo never reports it as an unused dependency.

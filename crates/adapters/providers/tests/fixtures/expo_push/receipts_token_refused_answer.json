@@ -1,0 +1,11 @@
+{
+  "errors": [
+    {
+      "code": "AUTHENTICATION_ERROR",
+      "type": "USER",
+      "message": "The bearer token is invalid.",
+      "isTransient": false,
+      "requestId": "0193f6a0-0000-7000-8000-0000000000ff"
+    }
+  ]
+}

@@ -5,20 +5,24 @@
 //! live sessions alone, each bound of a session's lifetime judged as identity judges it; the prune,
 //! their exact negation; a write that meets another of the same token, or the purge of its
 //! session, while it waits; the CHECK on a token's length; and every failure the one code of an
-//! outage, which never quotes a token.
+//! outage, which never quotes a token. And the notifications taken whose receipt is still to be read
+//! (BAR-57 plan R11): kept with their session, read by age, forgotten, and what a receipt deletes.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // an integration test: a step that fails must fail the test
 
 use std::num::NonZeroU32;
 
 use barras_adapter_postgres::{
-    DatabaseUrl, DeviceTokenRepository, Pools, SettingsRepository, migrate,
+    DatabaseUrl, DeviceTokenRepository, Pools, PushTicketRepository, SettingsRepository, migrate,
 };
 use barras_identity::domain::session::SessionLifetimes;
 use barras_kernel::{AppError, SessionId, UserId};
 use barras_settings::domain::language::Language;
 use barras_settings::domain::notification_kind::NotificationKind;
+use barras_settings::domain::push_ticket::{PushTicket, PushTicketId};
 use barras_settings::domain::push_token::PushToken;
-use barras_settings::ports::{DeviceTokenStore, SettingsStore, Targets};
+use barras_settings::ports::{
+    DeviceTokenStore, PushTicketStore, SessionToken, SettingsStore, Targets,
+};
 use barras_testkit::{PostgresContainer, closed_port};
 use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use time::{Duration, OffsetDateTime};
@@ -27,6 +31,7 @@ use uuid::Uuid;
 struct Stored {
     container: PostgresContainer,
     tokens: DeviceTokenRepository,
+    tickets: PushTicketRepository,
     settings: SettingsRepository,
 }
 
@@ -41,6 +46,7 @@ impl Stored {
         let pools = Pools::new("barras-api", &url, &url, NonZeroU32::new(4).unwrap());
         Self {
             tokens: DeviceTokenRepository::new(&pools, SessionLifetimes::STANDARD),
+            tickets: PushTicketRepository::new(&pools),
             settings: SettingsRepository::new(&pools),
             container,
         }
@@ -168,6 +174,14 @@ fn token(n: u8) -> PushToken {
 
 fn text(n: u8) -> String {
     token(n).as_str().to_owned()
+}
+
+fn ticket(n: u8, session: SessionId, sent_at: OffsetDateTime) -> PushTicket {
+    PushTicket {
+        id: PushTicketId::new(&format!("ticket-{n}")).unwrap(),
+        session,
+        sent_at,
+    }
 }
 
 #[tokio::test]
@@ -346,7 +360,11 @@ async fn the_targets_are_the_switch_the_language_and_the_tokens_of_live_sessions
     let goals = stored.tokens.targets(user, NotificationKind::Goals, now());
     let (news, goals) = tokio::join!(news, goals);
 
-    let tokens: Vec<PushToken> = lifetimes.live.iter().map(|(_, n)| token(*n)).collect();
+    let target = |&(session, n): &(SessionId, u8)| SessionToken {
+        session,
+        token: token(n),
+    };
+    let tokens: Vec<SessionToken> = lifetimes.live.iter().map(target).collect();
     let expected = |choice| Targets {
         choice,
         language: Some(Language::En),
@@ -354,6 +372,57 @@ async fn the_targets_are_the_switch_the_language_and_the_tokens_of_live_sessions
     };
     assert_eq!(news.unwrap(), expected(Some(false)));
     assert_eq!(goals.unwrap(), expected(None));
+}
+
+// An account with a thousand sessions makes one request of its notice, as any other.
+#[tokio::test]
+async fn the_targets_are_at_most_the_ten_sessions_used_last() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let mut kept = Vec::new();
+    for n in 1..=12 {
+        // The first two were used at the same time, before every other.
+        let used = now() - Duration::hours(20 - i64::from(n.max(2)));
+        let session = stored.session_at(user, now() - Duration::DAY, used).await;
+        stored.keep(user, session, n).await;
+        kept.push(session);
+    }
+
+    let targets = stored.tokens.targets(user, NotificationKind::Trends, now());
+
+    let told: Vec<SessionId> = targets
+        .await
+        .unwrap()
+        .tokens
+        .iter()
+        .map(|one| one.session)
+        .collect();
+    let mut expected = kept.split_off(2);
+    expected.sort();
+    assert_eq!(told, expected);
+}
+
+#[tokio::test]
+async fn of_sessions_used_at_once_the_first_by_id_are_the_targets() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let mut sessions = Vec::new();
+    for n in 1..=11 {
+        sessions.push(stored.session(user).await);
+        stored.keep(user, sessions[usize::from(n) - 1], n).await;
+    }
+
+    let targets = stored.tokens.targets(user, NotificationKind::Trends, now());
+
+    let told: Vec<SessionId> = targets
+        .await
+        .unwrap()
+        .tokens
+        .iter()
+        .map(|one| one.session)
+        .collect();
+    sessions.sort();
+    assert_eq!(told, sessions[..10]);
 }
 
 #[tokio::test]
@@ -544,13 +613,22 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
     let user = UserId::from_uuid(Uuid::from_u128(1));
     let session = SessionId::from_uuid(Uuid::from_u128(2));
     let named = [token(1)];
+    let sent = [ticket(1, session, now())];
 
-    let (keep, forget, targets, forget_tokens, prune) = tokio::join!(
+    let (keep, forget, targets, forget_tokens, unchanged, prune) = tokio::join!(
         tokens.keep(user, session, &named[0], now()),
         tokens.forget(user, session),
         tokens.targets(user, NotificationKind::News, now()),
         tokens.forget_tokens(&named),
+        tokens.forget_unchanged(&sent),
         tokens.prune(now()),
+    );
+    let tickets = PushTicketRepository::new(&pools);
+    let (kept, due, forgotten, old) = tokio::join!(
+        tickets.keep(&sent),
+        tickets.due(now(), None, 1),
+        tickets.forget(&sent),
+        tickets.prune(now()),
     );
 
     let codes = [
@@ -558,7 +636,129 @@ async fn a_database_out_of_reach_is_an_outage_for_every_method() {
         forget.unwrap_err().code(),
         targets.unwrap_err().code(),
         forget_tokens.unwrap_err().code(),
+        unchanged.unwrap_err().code(),
         prune.unwrap_err().code(),
+        kept.unwrap_err().code(),
+        due.unwrap_err().code(),
+        forgotten.unwrap_err().code(),
+        old.unwrap_err().code(),
     ];
-    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 5]);
+    assert_eq!(codes, ["SETTINGS_UNAVAILABLE"; 10]);
+}
+
+#[tokio::test]
+async fn the_tickets_are_read_by_their_age_page_after_page_and_forgotten() {
+    let stored = Stored::start().await;
+    let session = stored.session(stored.user(1).await).await;
+    let minutes = |count| now() - Duration::minutes(count);
+    let [oldest, one, other, newest] =
+        [(4, 30), (1, 20), (2, 20), (3, 10)].map(|(n, age)| ticket(n, session, minutes(age)));
+    let all = [&newest, &other, &one, &oldest].map(Clone::clone);
+    stored.tickets.keep(&all).await.unwrap();
+    // An id answered twice is one ticket, and no failure.
+    stored.tickets.keep(&all[..1]).await.unwrap();
+
+    let due = stored.tickets.due(minutes(20), None, 2).await.unwrap();
+    assert_eq!(due, [oldest.clone(), one.clone()]);
+    let rest = stored
+        .tickets
+        .due(minutes(20), Some(&one), 2)
+        .await
+        .unwrap();
+    assert_eq!(rest, std::slice::from_ref(&other));
+
+    stored.tickets.forget(&[one, newest.clone()]).await.unwrap();
+    let left = stored.tickets.due(now(), None, 9).await.unwrap();
+    assert_eq!(left, [oldest, other.clone()]);
+    assert_eq!(stored.tickets.prune(minutes(21)).await.unwrap(), 1);
+    assert_eq!(stored.tickets.due(now(), None, 9).await.unwrap(), [other]);
+    assert_eq!(stored.tickets.prune(minutes(20)).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_ticket_of_a_session_gone_or_that_a_deletion_holds_is_passed_over_without_a_wait() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let [live, held] = [stored.session(user).await, stored.session(user).await];
+    let mut purge = stored.connect().await;
+    let mut purge = purge.begin().await.unwrap();
+    sqlx::query("DELETE FROM barras.sessions WHERE id = $1")
+        .bind(held.as_uuid())
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+    let kept = ticket(1, live, now());
+    let gone = ticket(2, SessionId::generate(), now());
+
+    let sent = [gone, ticket(3, held, now()), kept.clone()];
+    stored.tickets.keep(&sent).await.unwrap();
+
+    purge.rollback().await.unwrap();
+    assert_eq!(stored.tickets.due(now(), None, 9).await.unwrap(), [kept]);
+}
+
+// The purge of an account holds the tickets of its sessions.
+#[tokio::test]
+async fn a_ticket_that_another_transaction_holds_is_neither_forgotten_nor_pruned_nor_waited_for() {
+    let stored = Stored::start().await;
+    let session = stored.session(stored.user(1).await).await;
+    let [held, read, old] = [1, 2, 3].map(|n| ticket(n, session, now()));
+    let sent = [held.clone(), read.clone(), old];
+    stored.tickets.keep(&sent).await.unwrap();
+    let mut purge = stored.connect().await;
+    let mut purge = purge.begin().await.unwrap();
+    sqlx::query("DELETE FROM barras.push_tickets WHERE id = $1")
+        .bind(held.id.as_str())
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+
+    let named = [held.clone(), read];
+    let done = async {
+        stored.tickets.forget(&named).await.unwrap();
+        stored.tickets.prune(now()).await.unwrap()
+    };
+    // Wide, so that a slow machine passes: the lock is held until after it, however long it is.
+    let pruned = tokio::time::timeout(std::time::Duration::from_secs(30), done).await;
+
+    purge.rollback().await.unwrap();
+    assert_eq!(pruned.expect("it waited for the purge"), 1);
+    assert_eq!(stored.tickets.due(now(), None, 9).await.unwrap(), [held]);
+}
+
+#[tokio::test]
+async fn a_receipt_deletes_the_token_its_message_went_to_and_no_later_one() {
+    let stored = Stored::start().await;
+    let user = stored.user(1).await;
+    let [gone, back, held, other] = [
+        stored.session(user).await,
+        stored.session(user).await,
+        stored.session(user).await,
+        stored.session(user).await,
+    ];
+    for (n, session) in (1..).zip([gone, back, held, other]) {
+        stored.keep(user, session, n).await;
+    }
+    let tick = Duration::microseconds(1);
+    let mut writer = stored.connect().await;
+    let mut writer = writer.begin().await.unwrap();
+    sqlx::query("UPDATE barras.device_tokens SET updated_at = now() WHERE session_id = $1")
+        .bind(held.as_uuid())
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+
+    let sent = [
+        ticket(1, gone, now()),
+        ticket(2, back, now() - tick),
+        ticket(3, held, now()),
+    ];
+    let deleted = stored.tokens.forget_unchanged(&sent).await.unwrap();
+
+    writer.rollback().await.unwrap();
+    assert_eq!(deleted, 1);
+    assert_eq!(stored.token_of(gone).await, None);
+    for (n, session) in (2..).zip([back, held, other]) {
+        assert_eq!(stored.token_of(session).await, Some(text(n)));
+    }
 }

@@ -4,6 +4,7 @@ paths:
   - "**/src/markets/**"
   - "apps/ingest/src/market_*.rs"
   - "apps/ingest/src/trend*.rs"
+  - "apps/ingest/src/price_alerts.rs"
   - "**/src/bitstamp/**"
   - "**/tests/**/*markets*.rs"
   - "**/tests/**/*trends*.rs"
@@ -12,7 +13,7 @@ paths:
   - "apps/ingest/src/quote_publisher.rs"
   - "apps/ingest/src/pruning.rs"
   - "apps/api/src/{instrument_catalog,market_prices,latest_headlines}.rs"
-  - "**/tests/**/*{favorites,market_data,quotes_and_bars}*.rs"
+  - "**/tests/**/*{favorites,market_data,quotes_and_bars,alerts,tracker}*.rs"
 ---
 
 # Markets and trends
@@ -23,6 +24,13 @@ paths:
 - `GET /api/v1/markets/{instrumentId}/trend-history`, of `markets:read` and, declared by the route, `FULL_HISTORY`, is where an instrument, delisted too, was in the ranking: `range` is `week` or `month`, a point an hour, or `year`, one a day of Bogotá with its best rank, the lowest number, and the highest score it had there. An hour it was not ranked in has no point. It carries `disclaimer`, `INFORMATIONAL_ONLY` (BAR-56 plan R7).
 - The trends are markets' signed-in route, of `markets:read`: `GET /api/v1/trends`, the listed instruments of the last ranking, the first first, the same list for everyone (ADR-0022). It takes no parameter and has no cursor. Each item is the `instrument`, `quote` and `sparkline` of Mercados' list with its `rank`, `score` and `reasons`, of `PRICE_UP`, `PRICE_DOWN`, `VOLUME_SURGE` and `IN_THE_NEWS`. Lite gets the 8 first; Pro, with `ALL_SUGGESTIONS`, at most 50; `more` says for both whether others were ranked. Neither is ever answered `PLAN_REQUIRED`. Every answer carries `disclaimer`, `INFORMATIONAL_ONLY`, an empty one too, whose `computedAt` is `null`. A ranking 24 hours old or older, as a job that stopped leaves, counts as none: `ListTrends` and `GetMarket` judge it by their clock. `sources` credits the prices shown (BAR-32 spec §3.11; BAR-38 plan R8, R12).
 - The favourites are markets' too: `GET /api/v1/me/favorites`, of `markets:read`, the newest star first, delisted ones included; `PUT` and `DELETE /api/v1/me/favorites/{instrumentId}`, of `markets:write`, each the same when done twice. A person has at most 50: another star answers 409 `FAVORITE_LIMIT_REACHED`, counted under the person's lock, as capital's creates count theirs. The namespaces of every advisory lock are `Namespace`, of the Postgres adapter's `person_lock.rs`; `Namespace::Trends` is of no person, and `lock_whole` takes it for the replacement of the ranking (BAR-32 spec §3.12; BAR-36 plan R3; BAR-38 plan, task 3).
+- The lists and the price alerts are markets' too, of Pro: making or changing one, under `/api/v1/watchlists` and `/api/v1/price-alerts`, needs `STOCK_TRACKER`; the reads and the deletions do not, since whoever loses Pro keeps the records and they are their data. A person has at most 10 lists, each of at most 50 instruments, each once, delisted ones included, and sent whole by a change. An alert's `direction` is judged by the server from a quote of the last 15 minutes, never taken from the app, when it is made and when it is turned on again, which moves `turned_on_at`: no price from before then may fire it. At most 50 wait and 200 are kept. Both are made once under the app's id (ADR-0056): what the prices or the id's age refuse goes to the store in `Attempt::judged`, so that a repeat is found before anything refuses it. Every create, and every alert turned on, counts under `Namespace::StockTracker`. `barras_ingest` reads the alerts and changes `state` and `fired_at` alone, and nothing of the lists (BAR-53 spec §3.10, §3.11; BAR-57 plan R1 to R5, R9).
+- `check_price_alerts`, of `apps/ingest/src/price_alerts.rs`, fires the alerts each minute, while Expo is configured (`configuration.md`; BAR-57 plan R6 to R10):
+  - It reads 20 seconds past the minute, once the feed has written the bar of the one that closed, and begins no batch of 100 after 40 seconds. It has one try a slot, since the next minute's run reads the same again, and a deadline of 150 seconds, so that its last batch ends even while Expo hangs; its client, `PUSH_CLIENT`, waits less than any other, and for a `Retry-After` of a second at most, so that one send takes 7 seconds at the worst. A run that outlives its minute skips slots, and loses nothing by it.
+  - An alert is reached by the high or the low of a `1m` bar that starts at or after the moment it was turned on, of the last 1,000 minutes: never by `quotes_latest`, which misses what came and went between two runs. One query finds them all, with no sequential scan of `market_bars`; `int_reached_alerts_size` holds it to its time with 100,000 waiting.
+  - Whoever is not on Pro keeps the alert waiting. Their plan is asked of billing, in one query, never judged in SQL. Somebody whose subscriptions cannot be read counts as not on Pro, alone.
+  - An alert is marked before its notice is sent, and only if it still waits since the same `turned_on_at`: a notice is lost rather than sent twice, and two runs at once tell a person once. No batch follows one of which nothing was sent and something failed, so that an outage of Expo's loses 100 notices a minute at most. When all that failed is Expo refusing our credentials, a 401 or a 403, which surely sent nothing, the batch is put back to wait and the run fails `PUSH_REFUSED`: nobody loses an alert to a wrong token, and each minute's failed run says so. Any other failure puts nothing back, since a notice may have gone out.
+  - The notice says the instrument, the alert's price and its currency, "reached" and nothing more: no advice, and nothing of the person (ADR-0022, ADR-0044). The log counts and names nobody: `the price alerts reached were fired` at `info`, in a run that found one, and `notices of price alerts were not sent` at `warn`, by `code`, with `the receipts of notices sent will not be read` at `warn` when their tickets could not be kept. The run fails `PRICE_ALERTS_FAILED` when a read or a write does, and for a notice only as above.
 
 ## Jobs
 

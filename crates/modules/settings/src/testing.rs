@@ -16,8 +16,8 @@ use time::OffsetDateTime;
 
 use crate::application::{
     CompleteOnboarding, ForgetPushToken, GetOnboarding, GetSettings, KeepPushToken, MarkTourSeen,
-    PruneDeviceTokens, SaveName, SaveStep, SendNotification, SetDisplayCurrency, SetHomePeriod,
-    SetLanguage, SetNotification, SetTimeZone,
+    PruneDeviceTokens, ReadPushReceipts, SaveName, SaveStep, SendNotification, SetDisplayCurrency,
+    SetHomePeriod, SetLanguage, SetNotification, SetTimeZone,
 };
 use crate::domain::delivery::Delivery;
 use crate::domain::errors::{Cause, SettingsError};
@@ -27,13 +27,14 @@ use crate::domain::notification_kind::NotificationKind;
 use crate::domain::notifications::Notifications;
 use crate::domain::onboarding::Onboarding;
 use crate::domain::progress::{self, Progress};
+use crate::domain::push_ticket::{PushTicket, PushTicketId, Receipt};
 use crate::domain::push_token::PushToken;
 use crate::domain::settings::Settings;
 use crate::domain::step::{Step, StepAnswer};
 use crate::domain::tour::Tour;
 use crate::ports::{
-    AccountDetails, DeviceTokenStore, OnboardingStore, PushMessage, PushSender, SettingsStore,
-    Targets,
+    AccountDetails, DeviceTokenStore, OnboardingStore, PushMessage, PushReceipts, PushSender,
+    PushTicketStore, SettingsStore, Targets,
 };
 
 // A test that panics while it holds a lock leaves the data as it was, which is all a fake needs.
@@ -471,6 +472,17 @@ impl DeviceTokenStore for FakeDeviceTokens {
         Ok(remove(&self.kept, |_, row| tokens.contains(&row.token)))
     }
 
+    async fn forget_unchanged(&self, tickets: &[PushTicket]) -> Result<u64, SettingsError> {
+        self.outage.check()?;
+        self.forget_tokens_outage.check()?;
+        let sent = |session: &SessionId, row: &Kept| {
+            tickets
+                .iter()
+                .any(|ticket| ticket.session == *session && row.updated_at <= ticket.sent_at)
+        };
+        Ok(remove(&self.kept, sent))
+    }
+
     async fn prune(&self, _now: OffsetDateTime) -> Result<u64, SettingsError> {
         self.outage.check()?;
         let ended = lock(&self.ended);
@@ -487,8 +499,8 @@ fn remove(kept: &Mutex<HashMap<SessionId, Kept>>, gone: impl Fn(&SessionId, &Kep
 }
 
 /// The push service, which answers one `Delivery` per message, in order: the one a test told it
-/// for the message's token, `Taken` for a token it was told nothing of. It records the messages of
-/// each send it took.
+/// for the message's token, and `Taken` for a token it was told nothing of, with what the token holds
+/// between its brackets as the ticket's id. It records the messages of each send it took.
 #[derive(Debug, Default)]
 pub struct FakePushSender {
     answers: Mutex<HashMap<PushToken, Delivery>>,
@@ -518,10 +530,111 @@ impl PushSender for FakePushSender {
         let delivery = |message: &PushMessage| {
             answers
                 .get(&message.token)
-                .copied()
-                .unwrap_or(Delivery::Taken)
+                .cloned()
+                .unwrap_or_else(|| Delivery::Taken(ticket_of(&message.token)))
         };
         Ok(messages.iter().map(delivery).collect())
+    }
+}
+
+/// The id of the ticket the fake gives a message to `token`.
+fn ticket_of(token: &PushToken) -> Option<PushTicketId> {
+    let (_, held) = token.as_str().split_once('[')?;
+    PushTicketId::new(held.trim_end_matches(']')).ok()
+}
+
+/// The tickets that wait for their receipts.
+#[derive(Debug, Default)]
+pub struct FakePushTickets {
+    tickets: Mutex<Vec<PushTicket>>,
+    pub outage: Outage,
+}
+
+impl FakePushTickets {
+    /// Those that wait, the oldest first and then by id.
+    pub fn kept(&self) -> Vec<PushTicket> {
+        let mut kept = lock(&self.tickets).clone();
+        kept.sort_by(|one, other| place(one).cmp(&place(other)));
+        kept
+    }
+}
+
+/// A ticket's place among those that wait.
+fn place(ticket: &PushTicket) -> (OffsetDateTime, &PushTicketId) {
+    (ticket.sent_at, &ticket.id)
+}
+
+#[async_trait]
+impl PushTicketStore for FakePushTickets {
+    async fn keep(&self, tickets: &[PushTicket]) -> Result<(), SettingsError> {
+        self.outage.check()?;
+        lock(&self.tickets).extend_from_slice(tickets);
+        Ok(())
+    }
+
+    async fn due(
+        &self,
+        sent_by: OffsetDateTime,
+        after: Option<&PushTicket>,
+        limit: u16,
+    ) -> Result<Vec<PushTicket>, SettingsError> {
+        self.outage.check()?;
+        let mut due = self.kept();
+        due.retain(|ticket| {
+            ticket.sent_at <= sent_by && after.is_none_or(|after| place(ticket) > place(after))
+        });
+        due.truncate(usize::from(limit));
+        Ok(due)
+    }
+
+    async fn forget(&self, tickets: &[PushTicket]) -> Result<(), SettingsError> {
+        self.outage.check()?;
+        lock(&self.tickets).retain(|ticket| !tickets.contains(ticket));
+        Ok(())
+    }
+
+    async fn prune(&self, sent_by: OffsetDateTime) -> Result<u64, SettingsError> {
+        self.outage.check()?;
+        let mut tickets = lock(&self.tickets);
+        let before = tickets.len();
+        tickets.retain(|ticket| ticket.sent_at > sent_by);
+        Ok(u64::try_from(before - tickets.len()).unwrap_or(u64::MAX))
+    }
+}
+
+/// The push service asked for receipts: it answers those a test gave it, and records the tickets of
+/// each request.
+#[derive(Debug, Default)]
+pub struct FakePushReceipts {
+    receipts: Mutex<HashMap<PushTicketId, Receipt>>,
+    asked: Mutex<Vec<Vec<PushTicketId>>>,
+    /// Fails every request with `PushUnavailable`.
+    pub outage: Outage,
+}
+
+impl FakePushReceipts {
+    /// Makes the receipt of `ticket` ready.
+    pub fn answer(&self, ticket: PushTicketId, receipt: Receipt) {
+        lock(&self.receipts).insert(ticket, receipt);
+    }
+
+    /// The tickets of each request answered, request by request.
+    pub fn asked(&self) -> Vec<Vec<PushTicketId>> {
+        lock(&self.asked).clone()
+    }
+}
+
+#[async_trait]
+impl PushReceipts for FakePushReceipts {
+    async fn read(
+        &self,
+        tickets: &[PushTicketId],
+    ) -> Result<HashMap<PushTicketId, Receipt>, SettingsError> {
+        self.outage.fail_with(SettingsError::PushUnavailable)?;
+        lock(&self.asked).push(tickets.to_vec());
+        let receipts = lock(&self.receipts);
+        let ready = |ticket: &PushTicketId| Some((ticket.clone(), *receipts.get(ticket)?));
+        Ok(tickets.iter().filter_map(ready).collect())
     }
 }
 
@@ -532,6 +645,8 @@ pub struct Fakes {
     pub accounts: Arc<FakeAccountDetails>,
     pub device_tokens: Arc<FakeDeviceTokens>,
     pub push: Arc<FakePushSender>,
+    pub tickets: Arc<FakePushTickets>,
+    pub receipts: Arc<FakePushReceipts>,
 }
 
 impl Default for Fakes {
@@ -542,6 +657,8 @@ impl Default for Fakes {
             accounts: Arc::default(),
             device_tokens: Arc::default(),
             push: Arc::default(),
+            tickets: Arc::default(),
+            receipts: Arc::default(),
         }
     }
 }
@@ -639,6 +756,16 @@ impl Fakes {
         SendNotification {
             tokens: self.device_tokens.clone(),
             sender: self.push.clone(),
+            tickets: self.tickets.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
+    pub fn read_push_receipts(&self) -> ReadPushReceipts {
+        ReadPushReceipts {
+            tickets: self.tickets.clone(),
+            receipts: self.receipts.clone(),
+            tokens: self.device_tokens.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -646,6 +773,7 @@ impl Fakes {
     pub fn prune_device_tokens(&self) -> PruneDeviceTokens {
         PruneDeviceTokens {
             tokens: self.device_tokens.clone(),
+            tickets: self.tickets.clone(),
             clock: self.clock.clone(),
         }
     }
@@ -660,6 +788,7 @@ mod tests {
     use crate::application::tests::assert_unavailable;
     use crate::domain::delivery::PushRefusal;
     use crate::domain::notification::Notification;
+    use crate::ports::SessionToken;
 
     fn token(n: u8) -> PushToken {
         PushToken::new(&format!("ExponentPushToken[token-{n}]")).unwrap()
@@ -683,7 +812,10 @@ mod tests {
         let targets = Targets {
             choice: Some(true),
             language: Some(Language::En),
-            tokens: vec![token(1)],
+            tokens: vec![SessionToken {
+                session: SessionId::generate(),
+                token: token(1),
+            }],
         };
         tokens.set_targets(user, NotificationKind::News, targets.clone());
         let now = OffsetDateTime::UNIX_EPOCH;
@@ -768,12 +900,13 @@ mod tests {
         let sender = FakePushSender::default();
         let refused = Delivery::Refused(PushRefusal::MessageTooBig);
         sender.answer(token(2), Delivery::Unregistered);
-        sender.answer(token(3), refused);
+        sender.answer(token(3), refused.clone());
 
         let first = sender.send(&[message(1), message(2)]).await.unwrap();
         let second = sender.send(&[message(3)]).await.unwrap();
 
-        assert_eq!(first, [Delivery::Taken, Delivery::Unregistered]);
+        let ticket = PushTicketId::new("token-1").ok();
+        assert_eq!(first, [Delivery::Taken(ticket), Delivery::Unregistered]);
         assert_eq!(second, [refused]);
         let sends = vec![vec![message(1), message(2)], vec![message(3)]];
         assert_eq!(sender.sends(), sends);

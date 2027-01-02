@@ -19,9 +19,9 @@ pub(crate) const ATTEMPTS: u32 = 3;
 /// The longest wait before the first retry; it doubles for each retry after it.
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
 
-/// The longest `Retry-After` waited for. A longer one goes back to the caller at once, since a
+/// The longest `Retry-After` waited for, by a client that does not set its own. A longer one goes back to the caller at once, since a
 /// job's own retries come a minute later or more: waiting here would only hold its run.
-const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// The bits of a UUID v4's second half that its variant leaves random.
 const RANDOM_BITS: u64 = u64::MAX >> 2;
@@ -69,6 +69,8 @@ pub(crate) struct Attempts {
     policy: Retry,
     /// The first included.
     most: u32,
+    /// A `Retry-After` longer than this goes back to the caller.
+    longest_retry_after: Duration,
     /// No attempt starts from then on.
     until: Option<Instant>,
 }
@@ -78,7 +80,15 @@ impl Attempts {
         Self {
             policy,
             most,
+            longest_retry_after: LONGEST_RETRY_AFTER,
             until: None,
+        }
+    }
+
+    pub(crate) fn waiting_at_most(self, longest_retry_after: Duration) -> Self {
+        Self {
+            longest_retry_after,
+            ..self
         }
     }
 
@@ -101,10 +111,33 @@ impl Attempts {
             return None;
         }
         // An attempt that the deadline leaves no time for is never made, so it is not waited for.
-        wait_before_retry(tries, error, jitter).filter(|wait| {
+        self.wait_before_retry(tries, error, jitter).filter(|wait| {
             self.until
                 .is_none_or(|until| Instant::now() + *wait < until)
         })
+    }
+
+    /// The wait before another attempt, once the `tries`-th has failed with `error`; none for an error
+    /// that no wait mends.
+    fn wait_before_retry(
+        &self,
+        tries: u32,
+        error: &ProviderError,
+        jitter: &dyn Jitter,
+    ) -> Option<Duration> {
+        match error {
+            ProviderError::Timeout(_)
+            | ProviderError::Unavailable(_)
+            | ProviderError::RateLimited { retry_after: None } => {
+                Some(jitter.draw(longest_backoff(tries)))
+            }
+            ProviderError::RateLimited {
+                retry_after: Some(wait),
+            } => (*wait <= self.longest_retry_after).then_some(*wait),
+            ProviderError::Rejected { .. }
+            | ProviderError::UnexpectedResponse(_)
+            | ProviderError::InsecureOrigin => None,
+        }
     }
 }
 
@@ -139,24 +172,6 @@ where
         );
         tokio::time::sleep(wait).await;
         tries += 1;
-    }
-}
-
-/// The wait before another attempt, once the `tries`-th has failed with `error`; none for an error
-/// that no wait mends.
-fn wait_before_retry(tries: u32, error: &ProviderError, jitter: &dyn Jitter) -> Option<Duration> {
-    match error {
-        ProviderError::Timeout(_)
-        | ProviderError::Unavailable(_)
-        | ProviderError::RateLimited { retry_after: None } => {
-            Some(jitter.draw(longest_backoff(tries)))
-        }
-        ProviderError::RateLimited {
-            retry_after: Some(wait),
-        } => (*wait <= LONGEST_RETRY_AFTER).then_some(*wait),
-        ProviderError::Rejected { .. }
-        | ProviderError::UnexpectedResponse(_)
-        | ProviderError::InsecureOrigin => None,
     }
 }
 
@@ -313,6 +328,23 @@ mod tests {
 
         assert_eq!(run.attempts, 2);
         assert_eq!(run.result.unwrap_err().code(), "PROVIDER_UNAVAILABLE");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_waits_for_no_longer_a_retry_after_than_it_allows() {
+        for (asked, attempts) in [(1, 2), (2, 1)] {
+            let short =
+                Attempts::at_most(2, Retry::UnlessSent).waiting_at_most(Duration::from_secs(1));
+
+            let run = run_at_most(
+                short,
+                &Longest,
+                vec![Err(rate_limited(Some(asked))), Err(unavailable())],
+            )
+            .await;
+
+            assert_eq!(run.attempts, attempts, "{asked} seconds asked");
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -34,9 +34,11 @@ barras-indicators.workspace = true
 barras-markets.workspace = true
 # The use case that keeps the headlines, which their job calls, and its port of the aliases.
 barras-news.workspace = true
-# The use cases that delete the push tokens of the sessions ended, which its job calls, and that
-# send a notification, which `notify` calls.
+# The use cases that delete the push tokens of the sessions ended and that read the receipts, which
+# their jobs call, and that send a notification, which `notify` and the price alerts' job call.
 barras-settings.workspace = true
+# The notices of the price alerts, sent a few at once.
+futures-util = { workspace = true, features = ["alloc"] }
 # The system clock the runner, the rates' use cases and the snapshots' job read the time through,
 # and the day in Bogotá.
 barras-kernel.workspace = true
@@ -72,6 +74,9 @@ barras-kernel = { workspace = true, features = ["testing"] }
 barras-markets = { workspace = true, features = ["testing"] }
 # News' fakes and samples; `testing` is on only here.
 barras-news = { workspace = true, features = ["testing"] }
+# Settings' fakes, on which the jobs that send and read the notifications are tested; `testing` is on
+# only here.
+barras-settings = { workspace = true, features = ["testing"] }
 barras-testkit.workspace = true
 # The benchmark of the trends' ranking.
 criterion.workspace = true

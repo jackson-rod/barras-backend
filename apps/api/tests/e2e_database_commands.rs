@@ -254,14 +254,15 @@ async fn reset_rebuilds_the_database_with_only_the_migrations_and_the_seeds() {
          barras.headline_instruments,barras.headlines,barras.indicator_observations,\
          barras.indicator_series,barras.ingest_runs,barras.instrument_aliases,\
          barras.instruments,barras.investment_movements,barras.investments,barras.market_bars,\
-         barras.notification_preferences,barras.passkeys,barras.permissions,barras.quotes_latest,\
+         barras.notification_preferences,barras.passkeys,barras.permissions,barras.price_alerts,\
+         barras.push_tickets,barras.quotes_latest,\
          barras.record_claims,barras.refresh_tokens,barras.repetitions,barras.retained_consents,\
          barras.role_permissions,barras.roles,\
          barras.sessions,barras.subscription_events,barras.subscriptions,\
          barras.transaction_drafts,barras.transactions,barras.transfers,barras.trend_history,barras.trends,\
          barras.user_consents,\
          barras.user_identities,barras.user_settings,\
-         barras.users,public._sqlx_migrations"
+         barras.users,barras.watchlist_items,barras.watchlists,public._sqlx_migrations"
     );
     assert_eq!(container.psql("SELECT count(*) FROM barras.demo"), "2");
 }

@@ -11,7 +11,9 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use barras_adapter_jobs::Job;
-use barras_adapter_postgres::{DatabaseUrl, DeviceTokenRepository, Pools, migrate};
+use barras_adapter_postgres::{
+    DatabaseUrl, DeviceTokenRepository, Pools, PushTicketRepository, migrate,
+};
 use barras_identity::domain::session::SessionLifetimes;
 use barras_ingest::device_tokens::PrunePushTokens;
 use barras_kernel::FixedClock;
@@ -46,6 +48,7 @@ fn job_on(pools: &Pools) -> PrunePushTokens {
             pools,
             SessionLifetimes::STANDARD,
         )),
+        Arc::new(PushTicketRepository::new(pools)),
         Arc::new(FixedClock::new(NOW)),
     )
 }
@@ -96,6 +99,13 @@ async fn a_run_deletes_the_tokens_of_the_revoked_the_idle_and_the_expired_and_ke
     session_with_a_token(&database, IDLE, "40 days", "31 days", false);
     session_with_a_token(&database, EXPIRED, "91 days", "1 hour", false);
 
+    // Expo keeps a receipt for 24 hours.
+    database.psql(&format!(
+        "INSERT INTO barras.push_tickets (id, session_id, sent_at) \
+         VALUES ('old', '{LIVE}', {SQL_NOW} - interval '24 hours'), \
+                ('fresh', '{LIVE}', {SQL_NOW} - interval '23 hours')"
+    ));
+
     let (run, lines) = logged(job_on(&pools).run(CancellationToken::new())).await;
 
     run.unwrap();
@@ -103,7 +113,8 @@ async fn a_run_deletes_the_tokens_of_the_revoked_the_idle_and_the_expired_and_ke
         database.psql("SELECT session_id FROM barras.device_tokens"),
         LIVE
     );
-    // The whole of the line's fields: a count, and no person, session or token.
+    assert_eq!(database.psql("SELECT id FROM barras.push_tickets"), "fresh");
+    // The whole of the line's fields: two counts, and no person, session or token.
     let [deleted] = lines.as_slice() else {
         panic!("not one line: {lines:?}");
     };
@@ -113,6 +124,7 @@ async fn a_run_deletes_the_tokens_of_the_revoked_the_idle_and_the_expired_and_ke
         json!({
             "message": "the push tokens of ended sessions were deleted",
             "deleted": 3,
+            "old_tickets": 1,
         })
     );
 }

@@ -242,6 +242,35 @@ async fn a_reading_takes_the_place_of_all_that_was_held_and_reads_back_whole() {
 }
 
 #[tokio::test]
+async fn the_readings_of_many_are_each_the_one_it_has_and_nobody_else_s() {
+    let stored = Stored::start().await;
+    let [ana, luis, never_read, other] = [
+        stored.customer(1).await,
+        stored.customer(2).await,
+        stored.customer(3).await,
+        stored.customer(4).await,
+    ];
+    for (customer, ids) in [(ana, vec!["a", "b"]), (luis, vec![]), (other, vec!["c"])] {
+        let reading = NewReading {
+            started_at: at_hour(1),
+            prompt: Prompt::Job,
+            answer: CustomerAnswer::Known(ids.into_iter().map(subscription).collect()),
+        };
+        stored.store.keep(customer, reading).await.unwrap();
+    }
+    let asked = [ana, luis, never_read].map(|customer| customer.user);
+
+    let readings = stored.store.readings(&asked).await.unwrap();
+
+    assert_eq!(readings.len(), 2);
+    for user in [ana.user, luis.user] {
+        let alone = stored.store.reading(user).await.unwrap();
+        assert_eq!(readings.get(&user), alone.as_ref());
+    }
+    assert_eq!(readings[&ana.user].subscriptions.len(), 2);
+}
+
+#[tokio::test]
 async fn a_reading_that_started_earlier_or_that_is_refused_writes_nothing() {
     let stored = Stored::start().await;
     let ana = stored.customer(1).await;
@@ -482,7 +511,7 @@ async fn a_purge_passes_over_a_person_who_is_being_read() {
 }
 
 #[tokio::test]
-async fn the_names_of_a_notice_find_whoever_is_ours() {
+async fn the_users_a_notice_find_whoever_is_ours() {
     let stored = Stored::start().await;
     let (ana, bob) = (stored.customer(1).await, stored.customer(2).await);
     stored.customer(3).await;
@@ -667,9 +696,11 @@ async fn an_outage_is_unavailable_everywhere() {
     let id = NoticeId::parse("n-1").unwrap();
     let kind = NoticeKind::parse("RENEWAL").unwrap();
     let names = [ana.id];
+    let users = [user];
 
-    let (a, b, c, d, e, f) = tokio::join!(
+    let (a, many, b, c, d, e, f) = tokio::join!(
         store.reading(user),
+        store.readings(&users),
         store.customer(user),
         store.keep_customer(user, ana.id, at_hour(0)),
         store.named(&names),
@@ -691,6 +722,7 @@ async fn an_outage_is_unavailable_everywhere() {
 
     let failures = [
         a.err(),
+        many.err(),
         b.err(),
         c.err(),
         d.err(),

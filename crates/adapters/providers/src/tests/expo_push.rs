@@ -1,7 +1,8 @@
 //! The contract tests of Expo's push service (BAR-31 plan S6, task 8): the sender against recorded
 //! sources, each answering from a recording in `tests/fixtures/expo_push/`. Every recording was
 //! written by hand from the service's documentation and the answers of BAR-97's spike, until the
-//! owner's accounts allow a capture; each names the body sent and the robot's token. A recorded
+//! owner's accounts allow a capture, but the two of the receipts that say they were captured; each
+//! names the body sent and the robot's token. A recorded
 //! source needs no Docker, so these run in `just test`.
 
 use std::error::Error as _;
@@ -11,8 +12,9 @@ use barras_kernel::AppError as _;
 use barras_settings::domain::delivery::{Delivery, PushRefusal};
 use barras_settings::domain::errors::SettingsError;
 use barras_settings::domain::notification::Notification;
+use barras_settings::domain::push_ticket::{PushTicketId, Receipt};
 use barras_settings::domain::push_token::PushToken;
-use barras_settings::ports::{PushMessage, PushSender};
+use barras_settings::ports::{PushMessage, PushReceipts, PushSender};
 use barras_testkit::{RecordedSource, closed_port};
 use prometheus::Registry;
 
@@ -68,6 +70,16 @@ fn messages(first: usize, last: usize) -> Vec<PushMessage> {
         .collect()
 }
 
+/// The id the recordings give the ticket of the device `n`.
+fn ticket(n: usize) -> PushTicketId {
+    PushTicketId::new(&format!("0193f6a0-0000-7000-8000-{n:012}")).unwrap()
+}
+
+/// The word on a message to the device `n` that the service took.
+fn taken(n: usize) -> Delivery {
+    Delivery::Taken(Some(ticket(n)))
+}
+
 /// The code of the template's error behind a `PushUnavailable`.
 fn provider_code(error: &SettingsError) -> &'static str {
     error
@@ -87,7 +99,7 @@ async fn a_message_the_service_takes_is_taken() {
         .await
         .unwrap();
 
-    assert_eq!(deliveries, [Delivery::Taken]);
+    assert_eq!(deliveries, [taken(1)]);
     assert_eq!(attempts(&registry, "expo_push"), ["succeeded 1"]);
 }
 
@@ -108,7 +120,7 @@ async fn a_message_refused_inside_a_200_is_refused_by_its_code() {
             Delivery::Refused(PushRefusal::MessageRateExceeded),
             Delivery::Refused(PushRefusal::MismatchSenderId),
             Delivery::Refused(PushRefusal::InvalidCredentials),
-            Delivery::Taken,
+            taken(5),
         ]
     );
 }
@@ -155,7 +167,7 @@ async fn a_429_is_waited_for_then_the_same_messages_are_sent_again() {
         .await
         .unwrap();
 
-    assert_eq!(deliveries, [Delivery::Taken]);
+    assert_eq!(deliveries, [taken(1)]);
     assert_eq!(
         attempts(&registry, "expo_push"),
         ["rate_limited 1", "succeeded 1"]
@@ -204,7 +216,7 @@ async fn a_hundred_and_one_messages_go_in_two_requests_their_deliveries_in_order
         .await
         .unwrap();
 
-    let mut expected = vec![Delivery::Taken; 101];
+    let mut expected: Vec<Delivery> = (1..=101).map(taken).collect();
     expected[50] = Delivery::Unregistered;
     expected[100] = Delivery::Refused(PushRefusal::MessageTooBig);
     assert_eq!(deliveries, expected);
@@ -224,14 +236,28 @@ async fn a_later_request_that_fails_leaves_its_messages_and_those_after_it_unans
         .await
         .unwrap();
 
-    let mut expected = vec![Delivery::Taken; 100];
+    let mut expected: Vec<Delivery> = (1..=100).map(taken).collect();
     expected[50] = Delivery::Unregistered;
-    expected.extend([Delivery::Refused(PushRefusal::Unanswered); 101]);
+    expected.resize(201, Delivery::Refused(PushRefusal::Unanswered));
     assert_eq!(deliveries, expected);
     assert_eq!(
         attempts(&registry, "expo_push"),
         ["rejected 1", "succeeded 1"]
     );
+}
+
+#[tokio::test]
+async fn an_access_token_that_may_not_send_is_a_refusal_of_ours_and_no_outage() {
+    let source = recorded("token_forbidden").await;
+    let registry = Registry::new();
+
+    let error = sender_of(&source, &registry)
+        .send(&messages(1, 1))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), SettingsError::PUSH_REFUSED);
+    assert_eq!(attempts(&registry, "expo_push"), ["rejected 1"]);
 }
 
 #[tokio::test]
@@ -247,6 +273,73 @@ async fn no_message_sends_no_request() {
 
     assert_eq!(deliveries, []);
     assert!(attempts(&registry, "expo_push").is_empty());
+}
+
+#[tokio::test]
+async fn a_message_taken_without_an_id_that_can_be_read_is_taken_all_the_same() {
+    let source = recorded("taken_without_id").await;
+    let registry = Registry::new();
+
+    let deliveries = sender_of(&source, &registry)
+        .send(&messages(1, 2))
+        .await
+        .unwrap();
+
+    assert_eq!(deliveries, [Delivery::Taken(None), Delivery::Taken(None)]);
+}
+
+#[tokio::test]
+async fn each_receipt_ready_is_read_by_its_code_and_one_that_is_missing_is_left_out() {
+    let source = recorded("receipts_ready").await;
+    let registry = Registry::new();
+    let asked: Vec<PushTicketId> = (1..=9).map(ticket).collect();
+
+    let receipts = sender_of(&source, &registry).read(&asked).await.unwrap();
+
+    let read: Vec<Option<Receipt>> = asked.iter().map(|id| receipts.get(id).copied()).collect();
+    assert_eq!(
+        read,
+        [
+            Some(Receipt::Delivered),
+            Some(Receipt::Unregistered),
+            Some(Receipt::Refused(PushRefusal::MessageTooBig)),
+            Some(Receipt::Refused(PushRefusal::MessageRateExceeded)),
+            Some(Receipt::Refused(PushRefusal::MismatchSenderId)),
+            Some(Receipt::Refused(PushRefusal::InvalidCredentials)),
+            // Neither a failure without a code nor a status it does not know spoils the others.
+            Some(Receipt::Refused(PushRefusal::Other)),
+            Some(Receipt::Refused(PushRefusal::Other)),
+            None,
+        ]
+    );
+    // Nor is one that was not asked for read.
+    assert_eq!(receipts.len(), 8);
+    assert_eq!(attempts(&registry, "expo_push"), ["succeeded 1"]);
+}
+
+#[tokio::test]
+async fn a_receipt_not_ready_is_no_failure() {
+    let source = recorded("receipts_not_ready").await;
+    let registry = Registry::new();
+
+    let receipts = sender_of(&source, &registry).read(&[ticket(1)]).await;
+
+    assert!(receipts.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_access_token_refused_reads_no_receipt() {
+    let source = recorded("receipts_token_refused").await;
+    let registry = Registry::new();
+
+    let error = sender_of(&source, &registry)
+        .read(&[ticket(1)])
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code(), SettingsError::PUSH_REFUSED);
+    assert_eq!(provider_code(&error), "PROVIDER_REJECTED");
+    assert_eq!(attempts(&registry, "expo_push"), ["rejected 1"]);
 }
 
 #[test]

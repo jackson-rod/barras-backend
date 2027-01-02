@@ -1,11 +1,14 @@
 //! `Delivery`, `PushRefusal` and `SendOutcome`: the push service's word on each message, and what
 //! a send came to (BAR-97 spec §3.16; BAR-31 plan S1, S3).
 
+use super::push_ticket::PushTicketId;
+
 /// The push service's word on one message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Delivery {
-    /// The service took the message.
-    Taken,
+    /// The service took the message. Its receipt is asked for by the ticket: none when the service
+    /// gave no id that can be read, which makes the message no less taken.
+    Taken(Option<PushTicketId>),
     /// The service no longer knows the token: the app was removed, or its token replaced.
     Unregistered,
     /// The service refused the message for another reason.
@@ -56,6 +59,8 @@ pub enum SendOutcome {
         /// The tokens the service no longer knows that could not be deleted: the next send
         /// meets them again and deletes them then.
         unregistered_left: usize,
+        /// The messages taken whose receipt will not be read, since their tickets could not be kept.
+        tickets_left: usize,
     },
 }
 

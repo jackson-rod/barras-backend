@@ -30,6 +30,8 @@ pub(crate) enum Namespace {
     Repetitions = i32::from_be_bytes(*b"REPT"),
     /// A star on an instrument.
     Favorites = i32::from_be_bytes(*b"FAVS"),
+    /// A create of a list or of a price alert, or an edit that turns an alert on again.
+    StockTracker = i32::from_be_bytes(*b"TRCK"),
     /// A replacement of the ranking of the trends, which is of no person: `lock_whole` takes it.
     Trends = i32::from_be_bytes(*b"TRND"),
 }
@@ -135,6 +137,7 @@ mod tests {
             (Namespace::Goals, 0x474F_414C),
             (Namespace::Repetitions, 0x5245_5054),
             (Namespace::Favorites, 0x4641_5653),
+            (Namespace::StockTracker, 0x5452_434B),
             (Namespace::Trends, 0x5452_4E44),
         ] {
             assert_eq!(namespace.key(), key, "{namespace:?}");

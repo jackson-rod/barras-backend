@@ -1,6 +1,7 @@
 //! The settings module's persistence: a person's settings, in `barras.user_settings`, their
-//! onboarding, its progress there and its answers in `barras.financial_profiles`, and the push
-//! token of each session, in `barras.device_tokens`, behind the ports the module declares for them.
+//! onboarding, its progress there and its answers in `barras.financial_profiles`, the push
+//! token of each session, in `barras.device_tokens`, and the notifications whose receipt is still to
+//! be read, in `barras.push_tickets`, behind the ports the module declares for them.
 //! Each takes the primary pool: a person reads their settings and answers right after writing them,
 //! and a replica's lag would show the old ones (BAR-19 plan S9). The one exception is the targets
 //! of a notification, which no write of the person's precedes, on the read pool.
@@ -10,6 +11,7 @@
 
 mod device_token_repository;
 mod onboarding_repository;
+mod push_ticket_repository;
 mod settings_repository;
 
 use std::fmt;
@@ -20,6 +22,7 @@ use crate::DatabaseUnavailable;
 
 pub use device_token_repository::DeviceTokenRepository;
 pub use onboarding_repository::OnboardingRepository;
+pub use push_ticket_repository::PushTicketRepository;
 pub use settings_repository::SettingsRepository;
 
 /// Why a settings table could not answer: the cause of `SettingsError::Unavailable`.

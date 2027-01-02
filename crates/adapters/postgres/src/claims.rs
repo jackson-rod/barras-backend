@@ -3,7 +3,8 @@
 //! R1, R2, R7; BAR-51 plan R2).
 //!
 //! Every such step takes its locks in one order: the person, the claim, the lock that orders a
-//! person's creates of accounts or of investments, or their goals, the record's row, the accounts by
+//! person's creates of accounts or of investments, or their goals, or what they have of Pro's
+//! tracker, the record's row, the accounts by
 //! id, then the category. A contribution to a goal takes the goal's row as its own, then the
 //! investments by id, then the accounts. A record that starts a repetition takes the lock that counts
 //! those last, once it has its category. A step with several ids claims them from the lowest. A

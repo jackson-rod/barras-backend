@@ -6,7 +6,10 @@ mod favorites;
 mod headlines;
 mod market_data;
 mod markets;
+mod price_alerts;
+mod reached_alerts;
 mod trends;
+mod watchlists;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,7 +33,10 @@ pub use market_data::{
 };
 
 pub use markets::FakeMarkets;
+pub use price_alerts::FakePriceAlerts;
+pub use reached_alerts::{FakeAlertNotices, FakeReachedAlerts, FakeTrackerPlans, reached_alert};
 pub use trends::{FakeHeadlineCounts, FakeTrendPublisher};
+pub use watchlists::FakeWatchlists;
 
 /// What the fake's outage gives as the source of its error.
 #[derive(Debug, Error)]

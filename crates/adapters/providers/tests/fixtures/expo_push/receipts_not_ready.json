@@ -1,0 +1,28 @@
+{
+  "origin": "Captured on 2027-01-01 from https://exp.host/--/api/v2/push/getReceipts, asked for an id it does not know, which it answers as one whose receipt is not ready: the id and the access token are made up here.",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/--/api/v2/push/getReceipts",
+        "headers": {
+          "authorization": "Bearer test-robot-token",
+          "content-type": "application/json",
+          "accept": "application/json"
+        },
+        "body": {
+          "ids": [
+            "0193f6a0-0000-7000-8000-000000000001"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "receipts_not_ready_answer.json"
+      }
+    }
+  ]
+}

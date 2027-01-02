@@ -1,0 +1,55 @@
+{
+  "data": {
+    "0193f6a0-0000-7000-8000-000000000001": {
+      "status": "ok"
+    },
+    "0193f6a0-0000-7000-8000-000000000002": {
+      "status": "error",
+      "message": "The device cannot receive push notifications anymore: \"ExponentPushToken[test-device-2]\"",
+      "details": {
+        "error": "DeviceNotRegistered"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000003": {
+      "status": "error",
+      "message": "The message is too big for \"ExponentPushToken[test-device-3]\"",
+      "details": {
+        "error": "MessageTooBig"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000004": {
+      "status": "error",
+      "message": "Too many messages to \"ExponentPushToken[test-device-4]\"",
+      "details": {
+        "error": "MessageRateExceeded"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000005": {
+      "status": "error",
+      "message": "The sender does not match the credentials of \"ExponentPushToken[test-device-5]\"",
+      "details": {
+        "error": "MismatchSenderId"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000006": {
+      "status": "error",
+      "message": "The push credentials are not valid for \"ExponentPushToken[test-device-6]\"",
+      "details": {
+        "error": "InvalidCredentials"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000007": {
+      "status": "error",
+      "message": "Something failed for \"ExponentPushToken[test-device-7]\""
+    },
+    "0193f6a0-0000-7000-8000-000000000008": {
+      "status": "undecided",
+      "details": {
+        "error": "SomethingNew"
+      }
+    },
+    "0193f6a0-0000-7000-8000-000000000099": {
+      "status": "ok"
+    }
+  }
+}

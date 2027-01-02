@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use barras_adapter_http::Metrics;
-use barras_adapter_postgres::{DeviceTokenRepository, Pools};
+use barras_adapter_postgres::{DeviceTokenRepository, Pools, PushTicketRepository};
 use barras_adapter_providers::{
     ClientSettings, ExpoPushSender, ProviderMetrics, SourceUrl, UserAgent,
 };
@@ -26,10 +26,10 @@ use barras_settings::domain::notification::{Notification, NotificationTexts};
 use barras_settings::domain::notification_kind::NotificationKind;
 
 use crate::SERVICE;
-use crate::config::{APP_ENV, DatabaseUrlValue, INGEST_DATABASE_URL, SourceUrlValue};
-
-const INGEST_EXPO_PUSH_URL: &str = "INGEST_EXPO_PUSH_URL";
-const INGEST_EXPO_ACCESS_TOKEN: &str = "INGEST_EXPO_ACCESS_TOKEN";
+use crate::config::{
+    APP_ENV, DatabaseUrlValue, INGEST_DATABASE_URL, INGEST_EXPO_ACCESS_TOKEN, INGEST_EXPO_PUSH_URL,
+    SourceUrlValue,
+};
 
 /// What the command answers in production, where a test notification would reach real people.
 const REFUSED_IN_PRODUCTION: &str = "notify is refused in production";
@@ -52,8 +52,8 @@ impl NotifyRequest {
     }
 }
 
-/// The settings of `notify`, apart from the binary's: the serving binary never reads the push
-/// service's (BAR-31 plan R3). Its `Debug` shows neither the database URL nor the token.
+/// The settings of `notify`, apart from the binary's: the command needs the push service's, which
+/// the serving binary may go without (BAR-31 plan R3; BAR-57 plan R12). Its `Debug` shows neither the database URL nor the token.
 #[derive(Debug)]
 pub struct NotifyConfig {
     /// Production refuses the command.
@@ -125,7 +125,7 @@ fn allowed_in(env: AppEnv) -> Result<(), &'static str> {
 async fn send(config: NotifyConfig, request: NotifyRequest) -> Result<SendOutcome, String> {
     let sender = push_sender(config.push_url.get(), config.access_token.into_exposed())?;
     let url = config.database_url.expose().get();
-    // One connection at most: the targets are one query, and the deletions follow it.
+    // One connection at most: the targets are one query, and the writes follow it.
     let pools = Pools::new(SERVICE.name, url, url, NonZeroU32::MIN);
     let send = SendNotification {
         tokens: Arc::new(DeviceTokenRepository::new(
@@ -133,6 +133,7 @@ async fn send(config: NotifyConfig, request: NotifyRequest) -> Result<SendOutcom
             SessionLifetimes::STANDARD,
         )),
         sender: Arc::new(sender),
+        tickets: Arc::new(PushTicketRepository::new(&pools)),
         clock: Arc::new(SystemClock),
     };
     let outcome = send
@@ -193,6 +194,7 @@ fn outcome_line(outcome: &SendOutcome) -> String {
             refused,
             unregistered,
             unregistered_left,
+            tickets_left,
         } => {
             let codes = if refused.is_empty() {
                 String::new()
@@ -200,16 +202,23 @@ fn outcome_line(outcome: &SendOutcome) -> String {
                 let codes: Vec<&str> = refused.iter().map(|refusal| refusal.code()).collect();
                 format!(" ({})", codes.join(", "))
             };
-            let left = if *unregistered_left == 0 {
-                String::new()
-            } else {
-                format!(", {unregistered_left} unregistered not deleted")
-            };
+            let left = counted(*unregistered_left, "unregistered not deleted");
+            let without_receipt = counted(*tickets_left, "taken whose receipt will not be read");
             format!(
-                "sent: {taken} taken, {} refused{codes}, {unregistered} unregistered{left}",
+                "sent: {taken} taken, {} refused{codes}, {unregistered} unregistered{left}\
+                 {without_receipt}",
                 refused.len()
             )
         }
+    }
+}
+
+/// One more count of the line, left out when it is none.
+fn counted(count: usize, what: &str) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!(", {count} {what}")
     }
 }
 
@@ -268,6 +277,7 @@ mod tests {
             refused,
             unregistered,
             unregistered_left: left,
+            tickets_left: 0,
         })
     }
 
@@ -421,6 +431,21 @@ mod tests {
             sent(0, vec![PushRefusal::InvalidCredentials], 3, 2),
             "sent: 0 taken, 1 refused (invalid_credentials), 3 unregistered, \
              2 unregistered not deleted"
+        );
+    }
+
+    #[test]
+    fn what_was_taken_without_a_receipt_to_read_is_counted_too() {
+        let outcome = SendOutcome::Sent {
+            taken: 2,
+            refused: Vec::new(),
+            unregistered: 0,
+            unregistered_left: 0,
+            tickets_left: 1,
+        };
+        assert_eq!(
+            outcome_line(&outcome),
+            "sent: 2 taken, 0 refused, 0 unregistered, 1 taken whose receipt will not be read"
         );
     }
 

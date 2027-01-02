@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH read AS (\n                 SELECT id FROM barras.push_tickets WHERE id = ANY($1::text[])\n                 FOR UPDATE SKIP LOCKED\n             )\n             DELETE FROM barras.push_tickets t USING read WHERE t.id = read.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ac916a5d17dcfa03e6553c5555d02e606c7663becc375d2f031d722f78adf0e7"
+}

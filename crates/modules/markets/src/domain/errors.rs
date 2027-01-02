@@ -2,6 +2,7 @@
 
 use std::error::Error as StdError;
 
+use barras_kernel::claim::ClaimError;
 use barras_kernel::{AccessError, AppError, ErrorKind};
 use thiserror::Error;
 
@@ -20,6 +21,37 @@ pub enum MarketsError {
     /// The person starred as many instruments as a person may.
     #[error("the user has as many favorites as they may have")]
     FavoriteLimitReached,
+    /// The person has no list of that id.
+    #[error("the list was not found")]
+    WatchlistNotFound,
+    /// The person has as many lists as a person may, or deleted too many records of late.
+    #[error("the user has as many lists as they may have")]
+    WatchlistLimitReached,
+    /// The person has no price alert of that id.
+    #[error("the price alert was not found")]
+    AlertNotFound,
+    /// The person has as many alerts waiting as a person may, or as many in all, or deleted too many
+    /// records of late.
+    #[error("the user has as many price alerts as they may have")]
+    AlertLimitReached,
+    /// The instrument is at the price of the alert already, so nothing says which way it would reach
+    /// it.
+    #[error("the instrument is at that price already")]
+    AlertAlreadyReached,
+    /// The instrument has no live price: it was delisted, or no source of ours prices it.
+    #[error("the instrument has no live price to be told about")]
+    AlertNotAvailable,
+    /// The id a record was sent with is no UUID version 7, or was made too long ago or too far
+    /// ahead to be a new one. The HTTP adapter names the field.
+    #[error("{}", ClaimError::IdNotValid)]
+    RecordIdNotValid,
+    /// The id a record was sent with holds other content of the person's, or is another person's:
+    /// one answer for both, which never tells whose it is.
+    #[error("{}", ClaimError::Taken)]
+    RecordIdTaken,
+    /// The person deleted the record that was made under that id.
+    #[error("{}", ClaimError::Deleted)]
+    RecordDeleted,
     /// The person's plan does not include the range of bars asked for.
     #[error("the user's plan does not include this range")]
     PlanRequired,
@@ -39,6 +71,16 @@ pub enum MarketsError {
 impl MarketsError {
     pub const INSTRUMENT_NOT_FOUND: &'static str = "INSTRUMENT_NOT_FOUND";
     pub const FAVORITE_LIMIT_REACHED: &'static str = "FAVORITE_LIMIT_REACHED";
+    pub const WATCHLIST_NOT_FOUND: &'static str = "WATCHLIST_NOT_FOUND";
+    pub const WATCHLIST_LIMIT_REACHED: &'static str = "WATCHLIST_LIMIT_REACHED";
+    pub const ALERT_NOT_FOUND: &'static str = "ALERT_NOT_FOUND";
+    pub const ALERT_LIMIT_REACHED: &'static str = "ALERT_LIMIT_REACHED";
+    pub const ALERT_ALREADY_REACHED: &'static str = "ALERT_ALREADY_REACHED";
+    pub const ALERT_NOT_AVAILABLE: &'static str = "ALERT_NOT_AVAILABLE";
+    /// Capital's, as are the other two of an id, so that the app reads one code for one rule.
+    pub const RECORD_ID_NOT_VALID: &'static str = "VALIDATION_FAILED";
+    pub const RECORD_ID_TAKEN: &'static str = "RECORD_ID_TAKEN";
+    pub const RECORD_DELETED: &'static str = "RECORD_DELETED";
     /// The kernel's, so that the app's paywall answers it as the bearer guard's.
     pub const PLAN_REQUIRED: &'static str = AccessError::PLAN_REQUIRED;
     /// The code of a request that breaks a rule, since this is a rule of its query that needs the
@@ -53,6 +95,15 @@ impl AppError for MarketsError {
         match self {
             Self::InstrumentNotFound => Self::INSTRUMENT_NOT_FOUND,
             Self::FavoriteLimitReached => Self::FAVORITE_LIMIT_REACHED,
+            Self::WatchlistNotFound => Self::WATCHLIST_NOT_FOUND,
+            Self::WatchlistLimitReached => Self::WATCHLIST_LIMIT_REACHED,
+            Self::AlertNotFound => Self::ALERT_NOT_FOUND,
+            Self::AlertLimitReached => Self::ALERT_LIMIT_REACHED,
+            Self::AlertAlreadyReached => Self::ALERT_ALREADY_REACHED,
+            Self::AlertNotAvailable => Self::ALERT_NOT_AVAILABLE,
+            Self::RecordIdNotValid => Self::RECORD_ID_NOT_VALID,
+            Self::RecordIdTaken => Self::RECORD_ID_TAKEN,
+            Self::RecordDeleted => Self::RECORD_DELETED,
             Self::PlanRequired => Self::PLAN_REQUIRED,
             Self::ChartDateNotValid => Self::CHART_DATE_NOT_VALID,
             Self::Unavailable(_) => Self::UNAVAILABLE,
@@ -62,11 +113,29 @@ impl AppError for MarketsError {
 
     fn kind(&self) -> ErrorKind {
         match self {
-            Self::InstrumentNotFound => ErrorKind::NotFound,
-            Self::FavoriteLimitReached => ErrorKind::Conflict,
+            Self::InstrumentNotFound | Self::WatchlistNotFound | Self::AlertNotFound => {
+                ErrorKind::NotFound
+            }
+            Self::FavoriteLimitReached
+            | Self::WatchlistLimitReached
+            | Self::AlertLimitReached
+            | Self::AlertAlreadyReached
+            | Self::AlertNotAvailable
+            | Self::RecordIdTaken
+            | Self::RecordDeleted => ErrorKind::Conflict,
             Self::PlanRequired => ErrorKind::Forbidden,
-            Self::ChartDateNotValid => ErrorKind::Validation,
+            Self::ChartDateNotValid | Self::RecordIdNotValid => ErrorKind::Validation,
             Self::Unavailable(_) | Self::SourceFailed(_) => ErrorKind::Unavailable,
+        }
+    }
+}
+
+impl From<ClaimError> for MarketsError {
+    fn from(error: ClaimError) -> Self {
+        match error {
+            ClaimError::IdNotValid => Self::RecordIdNotValid,
+            ClaimError::Taken => Self::RecordIdTaken,
+            ClaimError::Deleted => Self::RecordDeleted,
         }
     }
 }
@@ -75,7 +144,7 @@ impl AppError for MarketsError {
 mod tests {
     use super::*;
 
-    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 6] {
+    fn every_error() -> [(MarketsError, &'static str, ErrorKind); 15] {
         [
             (
                 MarketsError::InstrumentNotFound,
@@ -85,6 +154,51 @@ mod tests {
             (
                 MarketsError::FavoriteLimitReached,
                 "FAVORITE_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::WatchlistNotFound,
+                "WATCHLIST_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                MarketsError::WatchlistLimitReached,
+                "WATCHLIST_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::AlertNotFound,
+                "ALERT_NOT_FOUND",
+                ErrorKind::NotFound,
+            ),
+            (
+                MarketsError::AlertLimitReached,
+                "ALERT_LIMIT_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::AlertAlreadyReached,
+                "ALERT_ALREADY_REACHED",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::AlertNotAvailable,
+                "ALERT_NOT_AVAILABLE",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::from(ClaimError::IdNotValid),
+                "VALIDATION_FAILED",
+                ErrorKind::Validation,
+            ),
+            (
+                MarketsError::from(ClaimError::Taken),
+                "RECORD_ID_TAKEN",
+                ErrorKind::Conflict,
+            ),
+            (
+                MarketsError::from(ClaimError::Deleted),
+                "RECORD_DELETED",
                 ErrorKind::Conflict,
             ),
             (

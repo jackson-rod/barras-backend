@@ -61,6 +61,9 @@ pub enum RecordKind {
     Goal,
     /// An add or a take-back. A move is two of them, each claimed under its own id.
     Contribution,
+    /// A list of instruments.
+    Watchlist,
+    PriceAlert,
 }
 
 impl FixedCode for RecordKind {
@@ -72,6 +75,8 @@ impl FixedCode for RecordKind {
         Self::Investment,
         Self::Goal,
         Self::Contribution,
+        Self::Watchlist,
+        Self::PriceAlert,
     ];
 
     fn code(self) -> &'static str {
@@ -83,6 +88,8 @@ impl FixedCode for RecordKind {
             Self::Investment => "investment",
             Self::Goal => "goal",
             Self::Contribution => "contribution",
+            Self::Watchlist => "watchlist",
+            Self::PriceAlert => "price_alert",
         }
     }
 }
@@ -195,6 +202,8 @@ mod tests {
             "investment",
             "goal",
             "contribution",
+            "watchlist",
+            "price_alert",
         ];
         assert_catalog::<RecordKind>(&codes, "budget");
     }
